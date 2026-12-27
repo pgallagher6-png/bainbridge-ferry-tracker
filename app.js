@@ -156,7 +156,17 @@ async function loadFerryData() {
     }
 
     if (liveRes.status === 'fulfilled' && liveRes.value && liveRes.value.fetchedAt) {
-        live = liveRes.value;
+        const fresh = liveRes.value;
+        // WSF sometimes drops one of its feeds for a moment (seen as a boat pulls away).
+        // Keep the last good copy of that piece for up to three minutes instead of blanking it.
+        if (live && fresh.fetchedAt - live.fetchedAt < 3 * MIN) {
+            if (!Array.isArray(fresh.vessels) && Array.isArray(live.vessels)) fresh.vessels = live.vessels;
+            fresh.space = fresh.space || {};
+            for (const key of Object.keys(live.space || {})) {
+                if (!Array.isArray(fresh.space[key]) && Array.isArray(live.space[key])) fresh.space[key] = live.space[key];
+            }
+        }
+        live = fresh;
     } else if (live && now - live.fetchedAt > 3 * MIN) {
         live = null; // too old to trust
     }
