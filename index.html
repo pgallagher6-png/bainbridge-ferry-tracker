@@ -435,7 +435,9 @@
         body { background: #ffffff; padding: 0; }
         .top-band { background: linear-gradient(160deg, #14724d 0%, #0a3d2b 100%); padding: 18px 16px 22px; color: #ffffff; }
         .page { padding: 0 16px 24px; }
-        .header { margin-bottom: 14px; }
+        .header { margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+        .header h1 { margin: 0; font-size: 26px; display: block; }
+        .live-indicator { flex-shrink: 0; white-space: nowrap; }
         .direction-toggle { background: rgba(255, 255, 255, 0.14); margin-bottom: 14px; }
         .direction-btn { color: #e3f3ea; }
         .direction-btn.active { background: #ffffff; color: #0f5b3e; }
@@ -455,8 +457,7 @@
     <div class="top-band">
         <div class="container">
             <div class="header">
-                <h1> Bainbridge Ferry</h1>
-                <div class="route-indicator">Bainbridge Island ↔ Seattle</div>
+                <h1>Bainbridge Ferry</h1>
                 <div class="live-indicator">
                     <span class="live-dot"></span>
                     <span id="liveLabel">LIVE DATA</span>
