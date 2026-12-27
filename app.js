@@ -532,7 +532,7 @@ function render() {
     setText('spaceSub', space ? space.sub : (live ? 'No count posted yet' : 'Count unavailable'));
     const pill = document.getElementById('spacePill');
     if (space) {
-        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces`;
+        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces left`;
         pill.className = 'vessel-name space-pill ' + space.cls;
         pill.style.display = 'inline-block';
     } else {
