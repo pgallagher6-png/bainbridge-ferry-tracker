@@ -426,6 +426,10 @@ function drawMap(state, now) {
     }
     const fraction = crossingFraction(lead, now);
     document.getElementById('mapBoat').style.left = mapLeft(fraction);
+    // An arrow in the marker shows which way the boat is heading; none while it sits at a dock.
+    const arrow = document.getElementById('mapArrow');
+    arrow.style.display = lead.atDock ? 'none' : 'block';
+    arrow.style.transform = lead.to === 3 ? 'rotate(180deg)' : 'none';
     const name = document.getElementById('mapBoatName');
     name.textContent = lead.name;
     // Keep the name clear of the edges.
