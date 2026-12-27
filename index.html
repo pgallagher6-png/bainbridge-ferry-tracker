@@ -5,7 +5,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Ferry Tracker">
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#667eea">
+    <meta name="theme-color" content="#14724d">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bainbridge Ferry Tracker - Real-Time Seattle Ferry Status</title>
@@ -19,7 +19,7 @@
 
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #14724d 0%, #0a3d2b 100%);
             min-height: 100vh;
             padding: 20px;
         }
@@ -61,7 +61,7 @@
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            background: rgba(52, 199, 89, 0.2);
+            background: rgba(255, 255, 255, 0.18);
             padding: 4px 12px;
             border-radius: 12px;
             font-size: 12px;
@@ -70,7 +70,7 @@
         .live-dot {
             width: 8px;
             height: 8px;
-            background: #34c759;
+            background: #7dffb0;
             border-radius: 50%;
             animation: pulse 2s infinite;
         }
@@ -91,7 +91,7 @@
         .next-ferry {
             text-align: center;
             padding: 20px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #14724d 0%, #0a3d2b 100%);
             border-radius: 15px;
             color: white;
             margin-bottom: 25px;
@@ -147,7 +147,7 @@
 
         .direction-btn.active {
             background: white;
-            color: #667eea;
+            color: #14724d;
             box-shadow: 0 2px 8px rgba(0,0,0,0.1);
         }
 
@@ -180,7 +180,7 @@
         }
 
         .status-value.good {
-            color: #34c759;
+            color: #14804f;
         }
 
         .status-value.warning {
@@ -318,7 +318,7 @@
         .countdown { font-size: 20px; }
         .vessel-name { margin-top: 12px; }
         .space-pill { margin-left: 4px; font-weight: 600; display: none; }
-        .space-pill.good { background: rgba(52, 199, 89, 0.4); }
+        .space-pill.good { background: rgba(255, 255, 255, 0.92); color: #0f5b3e; }
         .space-pill.warning { background: #ff9500; }
         .space-pill.alert { background: #ff3b30; }
 
@@ -331,7 +331,7 @@
             background: rgba(255, 255, 255, 0.18);
             display: inline-block;
         }
-        .delay-line.good { background: rgba(52, 199, 89, 0.35); }
+        .delay-line.good { background: #ffffff; color: #0f5b3e; }
         .delay-line.warning { background: #ff9500; }
         .delay-line.alert { background: #ff3b30; }
 
@@ -353,8 +353,8 @@
         }
 
         .alt-row {
-            background: #eef0fd;
-            color: #4a55b8;
+            background: #e6f2ec;
+            color: #0f5b3e;
             border-radius: 12px;
             padding: 12px 15px;
             margin-bottom: 15px;
@@ -373,7 +373,7 @@
         .schedule-note { font-size: 12px; color: #666; }
         .schedule-note.warning { color: #c76a00; font-weight: 600; }
         .schedule-note.alert { color: #ff3b30; font-weight: 600; }
-        .schedule-tag { font-size: 11px; font-weight: 700; color: #667eea; letter-spacing: 0.5px; }
+        .schedule-tag { font-size: 11px; font-weight: 700; color: #14724d; letter-spacing: 0.5px; }
 
         .pin-btn {
             border: none;
@@ -391,7 +391,7 @@
         .link-btn {
             border: none;
             background: transparent;
-            color: #667eea;
+            color: #14724d;
             font-weight: 600;
             font-size: 14px;
             padding: 12px 0 0;
@@ -426,7 +426,7 @@
             </div>
 
             <div id="loadingState" class="loading" style="color: #666;">
-                <div class="loading-spinner" style="border-color: #ddd; border-top-color: #667eea;"></div>
+                <div class="loading-spinner" style="border-color: #ddd; border-top-color: #14724d;"></div>
                 <p>Loading real-time ferry data...</p>
             </div>
 
@@ -463,7 +463,7 @@
                 <div class="alt-row" id="altRow"></div>
 
                 <div style="margin-bottom: 20px;">
-                    <button onclick="shareFerry(this)" style="width: 100%; padding: 12px; background: white; border: 2px solid #667eea; border-radius: 8px; color: #667eea; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <button onclick="shareFerry(this)" style="width: 100%; padding: 12px; background: white; border: 2px solid #14724d; border-radius: 8px; color: #14724d; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                         <span>Share My Ferry</span>
                     </button>
                 </div>

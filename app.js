@@ -695,8 +695,8 @@ function fallbackShare(text, button) {
             setTimeout(() => {
                 button.innerHTML = original;
                 button.style.background = 'white';
-                button.style.color = '#667eea';
-                button.style.borderColor = '#667eea';
+                button.style.color = '#14724d';
+                button.style.borderColor = '#14724d';
             }, 2000);
         });
     } else {
