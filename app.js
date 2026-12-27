@@ -1,0 +1,713 @@
+// Bainbridge Ferry Tracker
+//
+// Two sources:
+//   - the printed schedule, through the Cloudflare Worker (as before)
+//   - live boat positions and drive-up car space, through /api/live on this site
+// If the live source is unreachable the page still shows the schedule.
+
+const API_URL = 'https://bainbridge-ferry-api.pgallagher6.workers.dev';
+const LIVE_URL = '/api/live';
+
+const MIN = 60000;
+const PACIFIC = 'America/Los_Angeles';
+const CROSSING_MIN = 35;          // dock to dock
+const LEAD_WITH_USUAL_MIN = 180;  // a starred sailing leads the screen when it is this close
+const PIN_STORE = 'ferryUsualSailings';
+
+const DIRS = {
+    'bainbridge-seattle': { key: 'toSeattle', from: 3, to: 7, fromName: 'Bainbridge', toName: 'Seattle' },
+    'seattle-bainbridge': { key: 'toBainbridge', from: 7, to: 3, fromName: 'Seattle', toName: 'Bainbridge' }
+};
+
+let currentDirection = 'bainbridge-seattle';
+let schedule = null;        // { toSeattle: [sailing], toBainbridge: [sailing] }
+let scheduleMode = false;   // true when the built-in backup timetable is in use
+let nextDayAdded = false;
+let live = null;            // last good answer from /api/live
+let hero = null;            // what the big card is showing, for the ticking countdown
+let showAll = false;
+let cameraVisible = false;
+
+// ---------- time helpers (always Pacific, whatever the phone is set to) ----------
+
+function pacificParts(ms) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: PACIFIC, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', weekday: 'short'
+    }).formatToParts(new Date(ms));
+    const get = type => parts.find(p => p.type === type).value;
+    return {
+        year: Number(get('year')), month: Number(get('month')), day: Number(get('day')),
+        hour: Number(get('hour')), minute: Number(get('minute')), weekday: get('weekday')
+    };
+}
+
+function fmtTime(ms) {
+    return new Date(ms).toLocaleTimeString('en-US', {
+        hour: 'numeric', minute: '2-digit', hour12: true, timeZone: PACIFIC
+    });
+}
+
+// The ferry "day" runs from the first morning boat to the last boat after midnight.
+function serviceDate(now, addDays) {
+    const p = pacificParts(now);
+    const d = new Date(Date.UTC(p.year, p.month - 1, p.day));
+    if (p.hour < 3) d.setUTCDate(d.getUTCDate() - 1);
+    d.setUTCDate(d.getUTCDate() + (addDays || 0));
+    return d.toISOString().slice(0, 10);
+}
+
+function pacificWallToMs(year, month, day, hour, minute) {
+    for (const offset of [8, 7]) {
+        const guess = Date.UTC(year, month - 1, day, hour + offset, minute);
+        if (pacificParts(guess).hour === hour % 24) return guess;
+    }
+    return Date.UTC(year, month - 1, day, hour + 8, minute);
+}
+
+function pinKey(sailing) {
+    const p = pacificParts(sailing.depart);
+    return String(p.hour).padStart(2, '0') + ':' + String(p.minute).padStart(2, '0');
+}
+
+// A late boat needs a little longer at the dock by day than late at night.
+function turnMinutes(now) {
+    const h = pacificParts(now).hour;
+    return (h >= 21 || h < 5) ? 11 : 16;
+}
+
+// ---------- usual sailings (kept on this phone) ----------
+
+function readPins() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(PIN_STORE) || '{}');
+        return (saved && typeof saved === 'object') ? saved : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function isPinned(sailing, dirName) {
+    const list = readPins()[dirName];
+    return Array.isArray(list) && list.includes(pinKey(sailing));
+}
+
+function togglePin(key, dirName) {
+    const pins = readPins();
+    const list = Array.isArray(pins[dirName]) ? pins[dirName] : [];
+    pins[dirName] = list.includes(key) ? list.filter(k => k !== key) : list.concat(key);
+    try {
+        localStorage.setItem(PIN_STORE, JSON.stringify(pins));
+    } catch (e) {
+        // private browsing: the star simply will not stick
+    }
+    render();
+}
+
+// ---------- loading ----------
+
+async function init() {
+    await loadFerryData();
+    setInterval(updateCountdown, 1000);
+    setInterval(loadFerryData, 30000);
+}
+
+async function fetchJson(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(url + ' answered ' + response.status);
+    return response.json();
+}
+
+function readSchedule(data) {
+    if (!data || !data.schedules) return null;
+    const clean = list => (list || [])
+        .map(s => ({ depart: Date.parse(s.depart), vesselId: s.vesselId, vesselName: s.vesselName }))
+        .filter(s => !isNaN(s.depart))
+        .sort((a, b) => a.depart - b.depart);
+    return { toSeattle: clean(data.schedules.toSeattle), toBainbridge: clean(data.schedules.toBainbridge) };
+}
+
+function mergeSchedule(base, extra) {
+    for (const key of ['toSeattle', 'toBainbridge']) {
+        const seen = new Set(base[key].map(s => s.depart));
+        base[key] = base[key].concat(extra[key].filter(s => !seen.has(s.depart)))
+            .sort((a, b) => a.depart - b.depart);
+    }
+}
+
+async function loadFerryData() {
+    const now = Date.now();
+    const [scheduleRes, liveRes, alertsRes] = await Promise.allSettled([
+        fetchJson(`${API_URL}/schedule/${serviceDate(now, 0)}`),
+        fetchJson(LIVE_URL),
+        fetchJson(`${API_URL}/alerts`)
+    ]);
+
+    const fresh = scheduleRes.status === 'fulfilled' ? readSchedule(scheduleRes.value) : null;
+    if (fresh && (fresh.toSeattle.length || fresh.toBainbridge.length)) {
+        schedule = fresh;
+        scheduleMode = false;
+        nextDayAdded = false;
+    } else if (!schedule) {
+        schedule = backupSchedule(now);
+        scheduleMode = true;
+        showError('Unable to load the live schedule. Showing the backup timetable, which may be out of date.');
+    }
+
+    if (liveRes.status === 'fulfilled' && liveRes.value && liveRes.value.fetchedAt) {
+        live = liveRes.value;
+    } else if (live && now - live.fetchedAt > 3 * MIN) {
+        live = null; // too old to trust
+    }
+
+    if (alertsRes.status === 'fulfilled') displayAlerts(alertsRes.value);
+
+    // Late at night, once today's boats are gone, bring in tomorrow morning's.
+    if (!scheduleMode && !nextDayAdded && pendingSailings(currentDirection, Date.now()).length < 3) {
+        nextDayAdded = true;
+        try {
+            const tomorrow = readSchedule(await fetchJson(`${API_URL}/schedule/${serviceDate(now, 1)}`));
+            if (tomorrow) mergeSchedule(schedule, tomorrow);
+        } catch (e) {
+            console.warn('Could not load the next day schedule', e);
+        }
+    }
+
+    document.getElementById('lastUpdated').textContent = fmtTime(Date.now());
+    document.getElementById('loadingState').style.display = 'none';
+    document.getElementById('ferryContent').style.display = 'block';
+    render();
+}
+
+// Backup timetable, used only when the schedule cannot be reached.
+function backupSchedule(now) {
+    const times = {
+        toSeattle: [
+            '5:30 AM', '6:20 AM', '7:10 AM', '8:00 AM', '8:50 AM',
+            '9:40 AM', '10:30 AM', '11:20 AM', '12:10 PM', '1:00 PM',
+            '1:50 PM', '2:40 PM', '3:30 PM', '4:20 PM', '5:10 PM',
+            '6:00 PM', '6:50 PM', '7:40 PM', '8:30 PM', '9:20 PM',
+            '10:10 PM', '11:00 PM', '11:50 PM'
+        ],
+        toBainbridge: [
+            '6:10 AM', '7:00 AM', '7:50 AM', '8:40 AM', '9:30 AM',
+            '10:20 AM', '11:10 AM', '12:00 PM', '12:50 PM', '1:40 PM',
+            '2:30 PM', '3:20 PM', '4:10 PM', '5:00 PM', '5:50 PM',
+            '6:40 PM', '7:30 PM', '8:20 PM', '9:10 PM', '10:00 PM',
+            '10:50 PM', '11:40 PM'
+        ]
+    };
+    const p = pacificParts(now);
+    const build = list => list.map(text => {
+        const [clock, period] = text.split(' ');
+        const [h, m] = clock.split(':').map(Number);
+        let hour = h % 12;
+        if (period === 'PM') hour += 12;
+        return { depart: pacificWallToMs(p.year, p.month, p.day, hour, m), vesselId: null, vesselName: null };
+    });
+    return { toSeattle: build(times.toSeattle), toBainbridge: build(times.toBainbridge) };
+}
+
+// ---------- working out where each sailing stands ----------
+
+function liveVessels() {
+    if (!live || !Array.isArray(live.vessels)) return [];
+    return live.vessels.filter(v => v.inService);
+}
+
+function vesselFor(sailing) {
+    if (sailing.vesselId == null) return null;
+    return liveVessels().find(v => v.id === sailing.vesselId) || null;
+}
+
+// For one boat: which sailing in this direction is its next one, and when should it really leave?
+// The printed schedule itself shows how quickly this boat can turn around at that hour, so a
+// boat that is on time is never called late just because the night schedule is tight.
+function vesselPlan(v, dirName, now) {
+    const d = DIRS[dirName];
+    const otherKey = dirName === 'bainbridge-seattle' ? 'toBainbridge' : 'toSeattle';
+    const list = (schedule[d.key] || []).filter(s => s.vesselId === v.id);
+    const sched = v.scheduledDeparture;
+    const turn = turnMinutes(now) * MIN;
+    const cross = CROSSING_MIN * MIN;
+    const eta = v.eta || (v.leftDock ? v.leftDock + cross : null);
+    // Time at the dock after a crossing that was scheduled to start at `from` and sail again at `next`.
+    const dockTime = (from, next) => from != null ? Math.min(turn, Math.max(next - from - cross, 5 * MIN)) : turn;
+    // Far dock to leaving our dock: crossing plus time at our dock.
+    const comeBack = (from, next) => cross + dockTime(from, next);
+    let phase = 'unknown', target = null, expected = null;
+
+    if (v.atDock && v.from === d.from) {
+        // Sitting at our dock.
+        phase = 'atOurDock';
+        target = sched != null ? list.find(s => s.depart >= sched - 3 * MIN)
+                               : list.find(s => s.depart >= now - 20 * MIN);
+        if (target) expected = Math.max(target.depart, now);
+    } else if (!v.atDock && v.to === d.from) {
+        // On its way over to us.
+        phase = 'inbound';
+        const after = sched != null ? sched : (v.leftDock || now) - 5 * MIN;
+        target = list.find(s => s.depart > after);
+        if (target) expected = eta ? Math.max(target.depart, eta + dockTime(sched, target.depart)) : target.depart;
+    } else if (v.atDock && v.from === d.to) {
+        // Still at the far dock.
+        phase = 'atFarDock';
+        const after = sched != null ? sched : now - 5 * MIN;
+        target = list.find(s => s.depart > after);
+        if (target) expected = Math.max(target.depart, Math.max(sched || now, now) + comeBack(sched, target.depart));
+    } else if (!v.atDock && v.from === d.from) {
+        // Just left us; it has to go over and come back.
+        phase = 'outbound';
+        const left = sched != null ? sched : (v.leftDock || now);
+        target = list.find(s => s.depart > left + 3 * MIN);
+        if (target && eta) {
+            const far = (schedule[otherKey] || []).find(s => s.vesselId === v.id && s.depart > left);
+            if (far && far.depart < target.depart) {
+                const leaveFar = Math.max(far.depart, eta + dockTime(sched, far.depart));
+                expected = Math.max(target.depart, leaveFar + comeBack(far.depart, target.depart));
+            } else {
+                expected = Math.max(target.depart, eta + turn + cross + turn);
+            }
+        } else if (target) {
+            expected = target.depart;
+        }
+    }
+    return { phase, target, expected, eta };
+}
+
+function sailingState(sailing, dirName, now, plans) {
+    const v = vesselFor(sailing);
+    const state = { sailing, vessel: v, plan: null, live: false, expected: null, lateMin: 0, departed: sailing.depart < now };
+    if (!v) return state;
+
+    if (!plans.has(v.id)) plans.set(v.id, vesselPlan(v, dirName, now));
+    const plan = plans.get(v.id);
+    state.plan = plan;
+    if (!plan.target) return state;
+
+    if (sailing === plan.target) {
+        // This is the boat's very next trip from our dock, so the live data speaks to it.
+        state.live = true;
+        state.departed = false;
+        state.expected = plan.expected;
+        state.lateMin = Math.max(0, Math.round((plan.expected - sailing.depart) / MIN));
+    } else if (sailing.depart < plan.target.depart) {
+        // The boat has already moved on to a later trip.
+        state.departed = sailing.depart <= now + 5 * MIN;
+    } else {
+        state.departed = false; // a later trip: nothing live to say yet
+    }
+    // Never hang on to a sailing for hours on the strength of stale data.
+    if (!state.departed && sailing.depart < now - 3 * 60 * MIN) state.departed = true;
+    return state;
+}
+
+function pendingSailings(dirName, now) {
+    if (!schedule) return [];
+    const plans = new Map();
+    return (schedule[DIRS[dirName].key] || [])
+        .map(s => sailingState(s, dirName, now, plans))
+        .filter(st => !st.departed);
+}
+
+function spaceFor(sailing, dirName) {
+    const rows = live && live.space && live.space[DIRS[dirName].from];
+    if (!Array.isArray(rows)) return null;
+    return rows.find(r => r.depart != null && Math.abs(r.depart - sailing.depart) <= 2 * MIN) || null;
+}
+
+function spaceText(space) {
+    if (!space) return null;
+    if (space.cancelled) return { text: 'Cancelled', cls: 'alert', sub: '' };
+    if (space.driveUp == null) return null;
+    const share = space.max ? space.driveUp / space.max : 1;
+    const cls = space.driveUp <= 0 ? 'alert' : share < 0.1 ? 'alert' : share < 0.35 ? 'warning' : 'good';
+    if (space.driveUp <= 0) return { text: 'Full', cls, sub: space.max ? `0 of ${space.max} spaces` : '' };
+    return { text: String(space.driveUp), cls, sub: space.max ? `of ${space.max} open` : 'open' };
+}
+
+function statusLine(state, space) {
+    if (space && space.cancelled) return { text: 'This sailing is cancelled', cls: 'alert' };
+    if (scheduleMode) return { text: 'Backup timetable only', cls: '' };
+    if (!state.vessel) return { text: live ? 'No live read on this boat' : 'Live boat data unavailable', cls: '' };
+    if (!state.live) return { text: 'Scheduled', cls: '' };
+    if (state.lateMin >= 2) {
+        if (state.plan.phase === 'atOurDock') return { text: `Still at the dock · ${state.lateMin} min late`, cls: 'warning' };
+        return { text: `About ${state.lateMin} min late · expect ${fmtTime(state.expected)}`, cls: 'warning' };
+    }
+    return { text: 'On time', cls: 'good' };
+}
+
+function boatLine(state, dirName, now) {
+    const d = DIRS[dirName];
+    const v = state.vessel;
+    if (!v || !state.plan) {
+        if (scheduleMode) return 'Not available with the backup timetable.';
+        const name = state.sailing.vesselName ? `M/V ${state.sailing.vesselName}` : 'this boat';
+        return `No live position for ${name} right now.`;
+    }
+    const name = `M/V ${v.name}`;
+    const sched = v.scheduledDeparture;
+    const eta = state.plan.eta;
+    const about = v.eta ? '' : 'about ';
+    switch (state.plan.phase) {
+        case 'atOurDock':
+            return `${name} is at the ${d.fromName} dock.`;
+        case 'inbound': {
+            let text = `${name} is crossing from ${d.toName}`;
+            if (eta) text += `, due at ${d.fromName} ${about}${fmtTime(eta)}`;
+            text += '.';
+            if (v.leftDock && sched) {
+                const late = Math.round((v.leftDock - sched) / MIN);
+                text += late >= 2 ? ` It left ${d.toName} ${late} min late.` : ` It left ${d.toName} on time.`;
+            }
+            return text;
+        }
+        case 'atFarDock': {
+            let text = `${name} is at the ${d.toName} dock`;
+            if (sched && now > sched + 2 * MIN) {
+                text += `, ${Math.round((now - sched) / MIN)} min past its ${fmtTime(sched)} departure`;
+            } else if (sched) {
+                text += `, due to leave there at ${fmtTime(sched)}`;
+            }
+            return text + '.';
+        }
+        case 'outbound': {
+            let text = `${name} is crossing to ${d.toName}`;
+            if (eta) text += `, due there ${about}${fmtTime(eta)}`;
+            return text + ', then comes back.';
+        }
+        default:
+            return `${name} is in service, position unclear.`;
+    }
+}
+
+// WSF's standing advice on how early cars should arrive.
+function arriveEarly(now) {
+    const p = pacificParts(now);
+    const weekday = !['Sat', 'Sun'].includes(p.weekday);
+    if (currentDirection === 'bainbridge-seattle') {
+        return (weekday && p.hour >= 5 && p.hour <= 9) ? '45-60 min' : '20 min';
+    }
+    if (weekday && p.hour >= 15 && p.hour <= 19) return '30-60 min';
+    if (!weekday && p.hour >= 10 && p.hour <= 16) return '20-30 min';
+    return '20 min';
+}
+
+// ---------- drawing ----------
+
+function setText(id, text) {
+    document.getElementById(id).textContent = text;
+}
+
+function render() {
+    if (!schedule) return;
+    const now = Date.now();
+    const dirName = currentDirection;
+    const pending = pendingSailings(dirName, now);
+
+    document.getElementById('liveLabel').textContent =
+        scheduleMode ? 'BACKUP TIMETABLE' : (live ? 'LIVE DATA' : 'SCHEDULE ONLY');
+    setText('waitTime', arriveEarly(now));
+
+    const altRow = document.getElementById('altRow');
+    altRow.classList.remove('active');
+
+    if (pending.length === 0) {
+        hero = null;
+        setText('heroTitle', 'Next Departure');
+        setText('nextDeparture', 'No more today');
+        setText('countdown', 'Service resumes in the morning');
+        setText('vesselName', 'See schedule');
+        setText('boatNow', 'No sailings left to track.');
+        const line = document.getElementById('delayLine');
+        line.textContent = '';
+        line.className = 'delay-line';
+        line.style.display = 'none';
+        setText('spaceAvailable', '--');
+        document.getElementById('spaceAvailable').className = 'status-value';
+        setText('spaceSub', '');
+        document.getElementById('spacePill').style.display = 'none';
+        document.getElementById('scheduleList').innerHTML = '';
+        document.getElementById('showAllBtn').style.display = 'none';
+        return;
+    }
+
+    // Lead with a starred sailing when one is coming up soon; otherwise the next boat.
+    // A cancelled sailing never leads; it stays in the list below, marked Cancelled.
+    const running = pending.filter(st => { const sp = spaceFor(st.sailing, dirName); return !(sp && sp.cancelled); });
+    const pool = running.length ? running : pending;
+    const nextAny = pool[0];
+    const nextUsual = pool.find(st => isPinned(st.sailing, dirName)) || null;
+    const leadWithUsual = nextUsual && nextUsual.sailing.depart - now <= LEAD_WITH_USUAL_MIN * MIN;
+    const lead = leadWithUsual ? nextUsual : nextAny;
+    const leadSpace = spaceFor(lead.sailing, dirName);
+    const leadIsUsual = isPinned(lead.sailing, dirName);
+
+    hero = lead;
+    setText('heroTitle', leadIsUsual ? 'Your Usual Sailing' : 'Next Departure');
+    setText('nextDeparture', fmtTime(lead.sailing.depart));
+    setText('vesselName', lead.sailing.vesselName ? `M/V ${lead.sailing.vesselName}` : (scheduleMode ? 'Backup timetable' : 'Vessel TBD'));
+
+    const status = statusLine(lead, leadSpace);
+    const line = document.getElementById('delayLine');
+    line.style.display = 'inline-block';
+    line.textContent = status.text;
+    line.className = 'delay-line ' + status.cls;
+
+    setText('boatNow', boatLine(lead, dirName, now));
+
+    const space = spaceText(leadSpace);
+    const spaceEl = document.getElementById('spaceAvailable');
+    spaceEl.textContent = space ? space.text : '--';
+    spaceEl.className = 'status-value ' + (space ? space.cls : '');
+    setText('spaceSub', space ? space.sub : (live ? 'No count posted yet' : 'Count unavailable'));
+    const pill = document.getElementById('spacePill');
+    if (space) {
+        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces`;
+        pill.className = 'vessel-name space-pill ' + space.cls;
+        pill.style.display = 'inline-block';
+    } else {
+        pill.style.display = 'none';
+    }
+
+    // The other boat worth knowing about.
+    if (pending[0] !== nextAny && pending[0].sailing.depart < lead.sailing.depart) {
+        altRow.textContent = `The ${fmtTime(pending[0].sailing.depart)} sailing is cancelled.`;
+        altRow.classList.add('active');
+    } else if (lead !== nextAny) {
+        altRow.textContent = `Sooner boat: ${describeShort(nextAny, dirName)}`;
+        altRow.classList.add('active');
+    } else if (nextUsual && nextUsual !== lead) {
+        altRow.textContent = `Your next usual: ${describeShort(nextUsual, dirName)}`;
+        altRow.classList.add('active');
+    }
+
+    renderList(pending, lead, dirName);
+    updateCountdown();
+}
+
+function describeShort(state, dirName) {
+    const parts = [fmtTime(state.sailing.depart)];
+    if (state.sailing.vesselName) parts.push(state.sailing.vesselName);
+    if (state.live && state.lateMin >= 2) parts.push(`about ${state.lateMin} min late`);
+    const space = spaceText(spaceFor(state.sailing, dirName));
+    if (space) parts.push(space.text === 'Cancelled' || space.text === 'Full' ? space.text : `${space.text} car spaces`);
+    return parts.join(' · ');
+}
+
+function renderList(pending, lead, dirName) {
+    const list = document.getElementById('scheduleList');
+    list.innerHTML = '';
+    const anyPinned = pending.some(st => isPinned(st.sailing, dirName));
+    document.getElementById('pinHint').style.display = anyPinned ? 'none' : 'block';
+
+    const shown = showAll ? pending : pending.slice(0, 5);
+    const button = document.getElementById('showAllBtn');
+    button.style.display = pending.length > 5 ? 'inline-block' : 'none';
+    button.textContent = showAll ? 'Show fewer' : `Show all ${pending.length} remaining`;
+
+    shown.forEach((state, index) => {
+        const pinned = isPinned(state.sailing, dirName);
+        const item = document.createElement('div');
+        item.className = 'schedule-item';
+
+        const left = document.createElement('div');
+        const time = document.createElement('div');
+        time.className = 'schedule-time';
+        time.textContent = fmtTime(state.sailing.depart);
+        const vessel = document.createElement('div');
+        vessel.className = 'schedule-vessel';
+        vessel.textContent = state.sailing.vesselName || 'TBD';
+        left.append(time, vessel);
+
+        const right = document.createElement('div');
+        right.className = 'schedule-right';
+        const notes = document.createElement('div');
+
+        const tag = state === lead ? (pinned ? 'YOURS' : 'NEXT') : '';
+        if (tag) {
+            const tagEl = document.createElement('div');
+            tagEl.className = 'schedule-tag';
+            tagEl.textContent = tag;
+            notes.append(tagEl);
+        }
+        const space = spaceText(spaceFor(state.sailing, dirName));
+        if (space) {
+            const spaceEl = document.createElement('div');
+            spaceEl.className = 'schedule-note ' + (space.cls === 'good' ? '' : space.cls);
+            spaceEl.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces`;
+            notes.append(spaceEl);
+        }
+        if (state.live && state.lateMin >= 2 && !(space && space.cancelled)) {
+            const lateEl = document.createElement('div');
+            lateEl.className = 'schedule-note warning';
+            lateEl.textContent = `about ${state.lateMin} min late`;
+            notes.append(lateEl);
+        }
+
+        const star = document.createElement('button');
+        star.className = 'pin-btn' + (pinned ? ' pinned' : '');
+        star.textContent = pinned ? '★' : '☆';
+        star.setAttribute('aria-label', (pinned ? 'Remove from' : 'Add to') + ' my usual sailings');
+        const key = pinKey(state.sailing);
+        star.addEventListener('click', () => togglePin(key, dirName));
+
+        right.append(notes, star);
+        item.append(left, right);
+        list.appendChild(item);
+    });
+}
+
+function toggleShowAll() {
+    showAll = !showAll;
+    render();
+}
+
+// Ticks every second.
+function updateCountdown() {
+    if (!hero) return;
+    const now = Date.now();
+    const late = hero.live && hero.lateMin >= 2;
+    const target = late ? hero.expected : hero.sailing.depart;
+    const diff = target - now;
+
+    if (diff <= 0) {
+        const atDock = hero.plan && hero.plan.phase === 'atOurDock';
+        setText('countdown', atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
+        return;
+    }
+    const minutes = Math.floor(diff / MIN);
+    const seconds = Math.floor((diff % MIN) / 1000);
+    let text;
+    if (minutes >= 60) {
+        text = `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+    } else if (late) {
+        text = `${Math.max(1, minutes)}m`;
+    } else {
+        text = `${minutes}m ${seconds}s`;
+    }
+    setText('countdown', late ? `Leaves in about ${text}` : `In ${text}`);
+}
+
+// ---------- alerts, direction, camera, sharing ----------
+
+function displayAlerts(alerts) {
+    const alertBanner = document.getElementById('alertBanner');
+    if (scheduleMode) return; // keep the connection warning on screen
+    if (!Array.isArray(alerts) || alerts.length === 0) {
+        alertBanner.classList.remove('active', 'error');
+        return;
+    }
+    const alert = alerts[0];
+    setText('alertTitle', alert.AlertTitle || 'Service Alert');
+    setText('alertText', alert.AlertDescription || alert.Message || 'Service update in effect');
+    if (alert.AlertTitle && alert.AlertTitle.toLowerCase().includes('cancel')) {
+        alertBanner.classList.add('error');
+    } else {
+        alertBanner.classList.remove('error');
+    }
+    alertBanner.classList.add('active');
+}
+
+function showError(message) {
+    const alertBanner = document.getElementById('alertBanner');
+    setText('alertTitle', 'Connection Issue');
+    setText('alertText', message);
+    alertBanner.classList.add('active', 'error');
+}
+
+function cameraFor(dirName) {
+    return dirName === 'bainbridge-seattle'
+        ? { url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=9040', label: 'Bainbridge Terminal - Holding Lot' }
+        : { url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=9035', label: 'Seattle - Colman Dock' };
+}
+
+function setDirection(direction, button) {
+    currentDirection = direction;
+    showAll = false;
+    document.querySelectorAll('.direction-btn').forEach(btn => btn.classList.remove('active'));
+    button.classList.add('active');
+
+    if (cameraVisible) {
+        const camera = cameraFor(direction);
+        const frame = document.getElementById('cameraFrame');
+        frame.src = 'about:blank';
+        setTimeout(() => { frame.src = camera.url; }, 100);
+        setText('cameraLocation', camera.label);
+    }
+
+    render();          // both directions are already loaded, so switch at once
+    loadFerryData();   // then freshen
+}
+
+function toggleCamera() {
+    cameraVisible = !cameraVisible;
+    const frame = document.getElementById('cameraFrame');
+    document.getElementById('cameraView').style.display = cameraVisible ? 'block' : 'none';
+    setText('cameraButtonText', cameraVisible ? 'Hide Camera' : 'View Parking Camera');
+    if (cameraVisible) {
+        const camera = cameraFor(currentDirection);
+        frame.src = '';
+        setTimeout(() => { frame.src = camera.url; }, 100);
+        setText('cameraLocation', camera.label);
+    } else {
+        frame.src = '';
+    }
+}
+
+function shareFerry(button) {
+    if (!hero) return;
+    const d = DIRS[currentDirection];
+    const route = `${d.fromName} to ${d.toName}`;
+    const boat = hero.sailing.vesselName ? ` on the ${hero.sailing.vesselName}` : '';
+    let shareText = `Taking the ${fmtTime(hero.sailing.depart)} ferry (${route})${boat}.`;
+    if (hero.live && hero.lateMin >= 2) {
+        shareText += ` Running about ${hero.lateMin} min late, expect ${fmtTime(hero.expected)}.`;
+    } else if (hero.live) {
+        shareText += ' On time so far.';
+    }
+
+    if (navigator.share) {
+        navigator.share({
+            title: 'Ferry Update',
+            text: shareText,
+            url: 'https://bainbridge-ferry-tracker.vercel.app'
+        }).catch(err => {
+            if (err.name !== 'AbortError') fallbackShare(shareText, button);
+        });
+    } else {
+        fallbackShare(shareText, button);
+    }
+}
+
+function fallbackShare(text, button) {
+    const fullText = text + '\n\nCheck schedule: https://bainbridge-ferry-tracker.vercel.app';
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(fullText).then(() => {
+            if (!button) return;
+            const original = button.innerHTML;
+            button.innerHTML = '<span>Copied to clipboard! 📋</span>';
+            button.style.background = '#34c759';
+            button.style.color = 'white';
+            button.style.borderColor = '#34c759';
+            setTimeout(() => {
+                button.innerHTML = original;
+                button.style.background = 'white';
+                button.style.color = '#667eea';
+                button.style.borderColor = '#667eea';
+            }, 2000);
+        });
+    } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = fullText;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        alert('Ferry info copied to clipboard!');
+    }
+}
+
+window.addEventListener('load', init);

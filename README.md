@@ -11,6 +11,16 @@ Real-time ferry tracker for the Bainbridge Island - Seattle route. Live data fro
 - 📱 **Mobile optimized** - Works great on phones
 - 🔄 **Auto-refresh** - Updates every 30 seconds
 
+## Added December 27, 2026
+
+- **Late or on time** - the top card says whether the boat is on time or about how many minutes late, from where the boat actually is, and a late boat stays on screen until it really leaves
+- **Real car count** - drive-up spaces left, from WSF, on the top card and in the list
+- **Where the boat is now** - at which dock, or crossing and when it is due
+- **Usual sailings** - star a sailing and it leads the screen when it is within three hours (stars are kept on the phone)
+
+Live boat and space data come through `api/live.js` on Vercel. The printed schedule still comes
+through the Cloudflare Worker. If the live data is down the page shows the schedule alone.
+
 ## Route Coverage
 
 Focused exclusively on the Bainbridge Island ↔ Seattle route:
