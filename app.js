@@ -383,6 +383,58 @@ function boatLine(state, dirName, now) {
     }
 }
 
+// ---------- the little map ----------
+
+// Bainbridge is the west end (0), Seattle the east end (1).
+const WEST_LON = -122.5097;  // Bainbridge terminal
+const EAST_LON = -122.3393;  // Seattle, Colman Dock
+
+function crossingFraction(v, now) {
+    if (typeof v.lon === 'number' && v.lon !== 0) {
+        return Math.min(1, Math.max(0, (v.lon - WEST_LON) / (EAST_LON - WEST_LON)));
+    }
+    // No position from WSF: place the boat from its dock, or from how long it has been under way.
+    const atEnd = terminal => (terminal === 7 ? 1 : 0);
+    if (v.atDock || !v.leftDock) return atEnd(v.from);
+    const arrive = v.eta || v.leftDock + CROSSING_MIN * MIN;
+    const done = Math.min(1, Math.max(0, (now - v.leftDock) / (arrive - v.leftDock)));
+    const start = atEnd(v.from), end = atEnd(v.to);
+    return start + (end - start) * done;
+}
+
+function mapLeft(fraction) {
+    // The dashed line runs from 58px in from the left to 50px in from the right.
+    return `calc(58px + (100% - 108px) * ${fraction.toFixed(4)})`;
+}
+
+function drawMap(state, now) {
+    const map = document.getElementById('routeMap');
+    const lead = state && state.vessel;
+    if (!lead) {
+        map.classList.remove('active');
+        return;
+    }
+    const fraction = crossingFraction(lead, now);
+    document.getElementById('mapBoat').style.left = mapLeft(fraction);
+    const name = document.getElementById('mapBoatName');
+    name.textContent = lead.name;
+    // Keep the name clear of the edges.
+    name.style.left = mapLeft(Math.min(0.86, Math.max(0.14, fraction)));
+
+    const otherEl = document.getElementById('mapOther');
+    const other = liveVessels().find(v => v.id !== lead.id);
+    if (other) {
+        otherEl.style.left = mapLeft(crossingFraction(other, now));
+        otherEl.style.display = 'block';
+        otherEl.title = other.name;
+    } else {
+        otherEl.style.display = 'none';
+    }
+    const place = fraction < 0.03 ? 'at Bainbridge' : fraction > 0.97 ? 'at Seattle' : 'on the crossing';
+    map.setAttribute('aria-label', `Map of the crossing: ${lead.name} is ${place}` + (other ? `, ${other.name} is the smaller marker` : ''));
+    map.classList.add('active');
+}
+
 // WSF's standing advice on how early cars should arrive.
 function arriveEarly(now) {
     const p = pacificParts(now);
@@ -421,6 +473,7 @@ function render() {
         setText('countdown', 'Service resumes in the morning');
         setText('vesselName', 'See schedule');
         setText('boatNow', 'No sailings left to track.');
+        drawMap(null, now);
         const line = document.getElementById('delayLine');
         line.textContent = '';
         line.className = 'delay-line';
@@ -457,6 +510,7 @@ function render() {
     line.className = 'delay-line ' + status.cls;
 
     setText('boatNow', boatLine(lead, dirName, now));
+    drawMap(lead, now);
 
     const space = spaceText(leadSpace);
     const spaceEl = document.getElementById('spaceAvailable');

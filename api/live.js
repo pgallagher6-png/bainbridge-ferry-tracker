@@ -40,6 +40,8 @@ function trimVessel(v) {
     leftDock: toMs(v.LeftDock),
     eta: toMs(v.Eta),
     scheduledDeparture: toMs(v.ScheduledDeparture),
+    lat: v.Latitude ?? null,
+    lon: v.Longitude ?? null,
     speed: v.Speed ?? null,
     timeStamp: toMs(v.TimeStamp)
   };

@@ -346,6 +346,38 @@
         }
         .boat-now .status-label { margin-bottom: 4px; }
 
+        .route-map {
+            position: relative;
+            height: 92px;
+            background: #d6e6f2;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 6px 0 10px;
+            display: none;
+        }
+        .route-map.active { display: block; }
+        .map-land { position: absolute; top: 0; bottom: 0; background: #cfe0c8; }
+        .map-land.west { left: 0; width: 58px; border-radius: 0 40px 46px 0; }
+        .map-land.east { right: 0; width: 50px; border-radius: 46px 0 0 30px; }
+        .map-track { position: absolute; left: 58px; right: 50px; top: 45px; border-top: 2px dashed #6f8ea6; }
+        .map-dock { position: absolute; top: 39px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #0f5b3e; box-sizing: content-box; }
+        .map-dock.west { left: 50px; }
+        .map-dock.east { right: 42px; }
+        .map-place { position: absolute; top: 66px; font-size: 11px; font-weight: 600; color: #2f4a3f; }
+        .map-place.west { left: 8px; }
+        .map-place.east { right: 8px; }
+        .map-boat {
+            position: absolute; top: 34px; width: 26px; height: 26px; margin-left: -13px;
+            border-radius: 50%; background: #0f5b3e; border: 3px solid #fff; box-sizing: border-box;
+            box-shadow: 0 0 0 6px rgba(15, 91, 62, 0.22);
+            transition: left 1s linear;
+        }
+        .map-boat.other {
+            top: 39px; width: 16px; height: 16px; margin-left: -8px;
+            background: #8fa89c; border-width: 2px; box-shadow: none;
+        }
+        .map-boat-name { position: absolute; top: 9px; font-size: 11px; font-weight: 700; color: #0a3d2b; transform: translateX(-50%); white-space: nowrap; transition: left 1s linear; }
+
         .status-sub {
             font-size: 12px;
             color: #666;
@@ -444,6 +476,18 @@
 
                 <div class="boat-now">
                     <div class="status-label">Where the boat is now</div>
+                    <div class="route-map" id="routeMap" role="img" aria-label="Map of the crossing">
+                        <div class="map-land west"></div>
+                        <div class="map-land east"></div>
+                        <div class="map-track"></div>
+                        <div class="map-dock west"></div>
+                        <div class="map-dock east"></div>
+                        <div class="map-boat other" id="mapOther"></div>
+                        <div class="map-boat" id="mapBoat"></div>
+                        <div class="map-boat-name" id="mapBoatName"></div>
+                        <div class="map-place west">Bainbridge</div>
+                        <div class="map-place east">Seattle</div>
+                    </div>
                     <div id="boatNow">Checking...</div>
                 </div>
 
