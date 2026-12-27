@@ -430,25 +430,39 @@
             padding: 12px 0 0;
             cursor: pointer;
         }
+
+        /* --- flat layout: one green band on top, plain white page below, no boxes --- */
+        body { background: #ffffff; padding: 0; }
+        .top-band { background: linear-gradient(160deg, #14724d 0%, #0a3d2b 100%); padding: 18px 16px 22px; color: #ffffff; }
+        .page { padding: 0 16px 24px; }
+        .header { margin-bottom: 14px; }
+        .direction-toggle { background: rgba(255, 255, 255, 0.14); margin-bottom: 14px; }
+        .direction-btn { color: #e3f3ea; }
+        .direction-btn.active { background: #ffffff; color: #0f5b3e; }
+        .next-ferry { background: none; padding: 4px 0 0; margin: 0; border-radius: 0; }
+        .space-pill { margin-left: 0; font-size: 15px; }
+        .boat-now { background: none; padding: 16px 0; margin: 0; border-radius: 0; border-bottom: 1px solid #ececef; }
+        .status-grid { gap: 0; margin: 0; border-bottom: 1px solid #ececef; }
+        .status-item { background: none; border-radius: 0; padding: 16px 8px; }
+        .status-item + .status-item { border-left: 1px solid #ececef; }
+        .alt-row { margin: 14px 0 0; }
+        .alert-banner { margin: 14px 0 0; }
+        .share-wrap { margin: 18px 0 6px; }
+        .footer-info { color: #666666; opacity: 1; margin-top: 24px; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <h1> Bainbridge Ferry</h1>
-            <div class="route-indicator">Bainbridge Island ↔ Seattle</div>
-            <div class="live-indicator">
-                <span class="live-dot"></span>
-                <span id="liveLabel">LIVE DATA</span>
+    <div class="top-band">
+        <div class="container">
+            <div class="header">
+                <h1> Bainbridge Ferry</h1>
+                <div class="route-indicator">Bainbridge Island ↔ Seattle</div>
+                <div class="live-indicator">
+                    <span class="live-dot"></span>
+                    <span id="liveLabel">LIVE DATA</span>
+                </div>
             </div>
-        </div>
 
-        <div id="alertBanner" class="alert-banner">
-            <h3 id="alertTitle">Service Alert</h3>
-            <p id="alertText"></p>
-        </div>
-
-        <div class="main-card">
             <div class="direction-toggle">
                 <button class="direction-btn active" onclick="setDirection('bainbridge-seattle', this)">
                     To Seattle →
@@ -458,88 +472,90 @@
                 </button>
             </div>
 
-            <div id="loadingState" class="loading" style="color: #666;">
-                <div class="loading-spinner" style="border-color: #ddd; border-top-color: #14724d;"></div>
+            <div id="loadingState" class="loading">
+                <div class="loading-spinner"></div>
                 <p>Loading real-time ferry data...</p>
             </div>
 
-            <div id="ferryContent" style="display: none;">
-                <div class="next-ferry">
-                    <h2 id="heroTitle">Next Departure</h2>
-                    <div class="departure-time" id="nextDeparture">--:--</div>
-                    <div class="countdown" id="countdown">Loading...</div>
-                    <div><div class="delay-line" id="delayLine">Checking the boat...</div></div>
-                    <div>
-                        <span class="vessel-name" id="vesselName">Loading vessel...</span>
-                        <span class="vessel-name space-pill" id="spacePill"></span>
-                    </div>
+            <div class="next-ferry" id="heroBlock" style="display: none;">
+                <h2 id="heroTitle">Next Departure</h2>
+                <div class="departure-time" id="nextDeparture">--:--</div>
+                <div class="countdown" id="countdown">Loading...</div>
+                <div><div class="delay-line" id="delayLine">Checking the boat...</div></div>
+                <div><span class="vessel-name space-pill" id="spacePill"></span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container page">
+        <div id="alertBanner" class="alert-banner">
+            <h3 id="alertTitle">Service Alert</h3>
+            <p id="alertText"></p>
+        </div>
+
+        <div id="ferryContent" style="display: none;">
+            <div class="boat-now">
+                <div class="status-label">Where the boat is now</div>
+                <div class="route-map" id="routeMap" role="img" aria-label="Map of the crossing">
+                    <div class="map-land west"></div>
+                    <div class="map-land east"></div>
+                    <div class="map-track"></div>
+                    <div class="map-dock west"></div>
+                    <div class="map-dock east"></div>
+                    <div class="map-boat other" id="mapOther"></div>
+                    <div class="map-boat" id="mapBoat"><svg id="mapArrow" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></div>
+                    <div class="map-boat-name" id="mapBoatName"></div>
+                    <div class="map-place west">Bainbridge</div>
+                    <div class="map-place east">Seattle</div>
                 </div>
+                <div id="boatNow">Checking...</div>
+            </div>
 
-                <div class="boat-now">
-                    <div class="status-label">Where the boat is now</div>
-                    <div class="route-map" id="routeMap" role="img" aria-label="Map of the crossing">
-                        <div class="map-land west"></div>
-                        <div class="map-land east"></div>
-                        <div class="map-track"></div>
-                        <div class="map-dock west"></div>
-                        <div class="map-dock east"></div>
-                        <div class="map-boat other" id="mapOther"></div>
-                        <div class="map-boat" id="mapBoat"><svg id="mapArrow" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></div>
-                        <div class="map-boat-name" id="mapBoatName"></div>
-                        <div class="map-place west">Bainbridge</div>
-                        <div class="map-place east">Seattle</div>
-                    </div>
-                    <div id="boatNow">Checking...</div>
+            <div class="status-grid">
+                <div class="status-item">
+                    <div class="status-label">Car Spaces</div>
+                    <div class="status-value" id="spaceAvailable">--</div>
+                    <div class="status-sub" id="spaceSub"></div>
                 </div>
-
-                <div class="status-grid">
-                    <div class="status-item">
-                        <div class="status-label">Car Spaces</div>
-                        <div class="status-value" id="spaceAvailable">--</div>
-                        <div class="status-sub" id="spaceSub"></div>
-                    </div>
-                    <div class="status-item">
-                        <div class="status-label">Arrive Early</div>
-                        <div class="status-value" id="waitTime">-- min</div>
-                        <div class="status-sub">WSF guidance for cars</div>
-                    </div>
+                <div class="status-item">
+                    <div class="status-label">Arrive Early</div>
+                    <div class="status-value" id="waitTime">-- min</div>
+                    <div class="status-sub">WSF guidance for cars</div>
                 </div>
+            </div>
 
-                <div class="alt-row" id="altRow"></div>
+            <div class="alt-row" id="altRow"></div>
 
-                <div style="margin-bottom: 20px;">
-                    <button onclick="shareFerry(this)" style="width: 100%; padding: 12px; background: white; border: 2px solid #14724d; border-radius: 8px; color: #14724d; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                        <span>Share My Ferry</span>
-                    </button>
-                </div>
+            <div class="share-wrap">
+                <button onclick="shareFerry(this)" style="width: 100%; padding: 12px; background: white; border: 2px solid #14724d; border-radius: 8px; color: #14724d; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <span>Share My Ferry</span>
+                </button>
+            </div>
 
-                <div class="schedule-list">
-                    <div class="schedule-header">Upcoming Departures</div>
-                    <div class="pin-hint" id="pinHint">Tap a star to mark your usual sailings. They lead the screen when they are coming up.</div>
-                    <div id="scheduleList"></div>
-                    <button class="link-btn" id="showAllBtn" onclick="toggleShowAll()">Show all remaining</button>
-                </div>
+            <div class="schedule-list">
+                <div class="schedule-header">Upcoming Departures</div>
+                <div class="pin-hint" id="pinHint">Tap a star to mark your usual sailings. They lead the screen when they are coming up.</div>
+                <div id="scheduleList"></div>
+                <button class="link-btn" id="showAllBtn" onclick="toggleShowAll()">Show all remaining</button>
+            </div>
 
-                <!-- Camera Section -->
-                <div style="margin-top: 25px; padding-top: 25px; border-top: 1px solid #f0f0f0;">
-                    <button onclick="toggleCamera()" style="width: 100%; padding: 15px; background: #f5f5f7; border: none; border-radius: 12px; font-weight: 600; color: #333; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                        <span id="cameraButtonText">View Parking Camera</span>
-                        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
-                    </button>
+            <!-- Camera Section -->
+            <div style="margin-top: 25px; padding-top: 25px; border-top: 1px solid #f0f0f0;">
+                <button onclick="toggleCamera()" style="width: 100%; padding: 15px; background: #f5f5f7; border: none; border-radius: 12px; font-weight: 600; color: #333; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <span id="cameraButtonText">View Parking Camera</span>
+                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+                </button>
 
-                    <div id="cameraView" style="display: none; margin-top: 15px;">
-                        <div style="background: #f9f9fb; border-radius: 12px; padding: 15px;">
-                            <iframe
-                                id="cameraFrame"
-                                src=""
-                                style="width: 100%; height: 400px; border: none; border-radius: 8px;"
-                                title="WSDOT Traffic Camera">
-                            </iframe>
-                            <p style="color: #666; font-size: 12px; margin-top: 12px; text-align: center;">
-                                <span id="cameraLocation">Bainbridge Terminal</span> - Live WSDOT Camera
-                            </p>
-                        </div>
-                    </div>
+                <div id="cameraView" style="display: none; margin-top: 15px;">
+                    <iframe
+                        id="cameraFrame"
+                        src=""
+                        style="width: 100%; height: 400px; border: none; border-radius: 8px;"
+                        title="WSDOT Traffic Camera">
+                    </iframe>
+                    <p style="color: #666; font-size: 12px; margin-top: 12px; text-align: center;">
+                        <span id="cameraLocation">Bainbridge Terminal</span> - Live WSDOT Camera
+                    </p>
                 </div>
             </div>
         </div>

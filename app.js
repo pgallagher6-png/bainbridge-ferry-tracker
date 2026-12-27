@@ -187,6 +187,7 @@ async function loadFerryData() {
     document.getElementById('lastUpdated').textContent = fmtTime(Date.now());
     document.getElementById('loadingState').style.display = 'none';
     document.getElementById('ferryContent').style.display = 'block';
+    document.getElementById('heroBlock').style.display = 'block';
     render();
 }
 
@@ -485,7 +486,6 @@ function render() {
         setText('heroTitle', 'Next Departure');
         setText('nextDeparture', 'No more today');
         setText('countdown', 'Service resumes in the morning');
-        setText('vesselName', 'See schedule');
         setText('boatNow', 'No sailings left to track.');
         drawMap(null, now);
         const line = document.getElementById('delayLine');
@@ -515,7 +515,6 @@ function render() {
     hero = lead;
     setText('heroTitle', leadIsUsual ? 'Your Usual Sailing' : 'Next Departure');
     setText('nextDeparture', fmtTime(lead.sailing.depart));
-    setText('vesselName', lead.sailing.vesselName ? `M/V ${lead.sailing.vesselName}` : (scheduleMode ? 'Backup timetable' : 'Vessel TBD'));
 
     const status = statusLine(lead, leadSpace);
     const line = document.getElementById('delayLine');
