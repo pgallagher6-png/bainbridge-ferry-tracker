@@ -6,6 +6,7 @@ const API_KEY = process.env.WSDOT_API_KEY || '079993b1-9cc5-4cbd-b871-8c375d65ba
 const BASE = 'https://www.wsdot.wa.gov/ferries/api';
 const BAINBRIDGE = 3;
 const SEATTLE = 7;
+const ROUTE = 5; // Seattle / Bainbridge Island
 
 // WSF writes dates as "/Date(1798397700000-0800)/"
 function toMs(value) {
@@ -66,14 +67,40 @@ function trimSpace(terminal, otherTerminalId) {
   return rows;
 }
 
+// WSF writes alert text as HTML; the page wants plain words.
+function plainText(html) {
+  return String(html || '')
+    .replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
+    .replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&ndash;|&mdash;/g, '-')
+    .replace(/&[a-z]+;/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+// Alerts that touch this route, newest first.
+function trimAlerts(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter(a => a.AllRoutesFlag === true || (Array.isArray(a.AffectedRouteIDs) && a.AffectedRouteIDs.includes(ROUTE)))
+    .map(a => ({
+      id: a.BulletinID,
+      title: String(a.AlertFullTitle || a.RouteAlertText || 'Service alert').trim(),
+      text: plainText(a.BulletinText).slice(0, 600),
+      published: toMs(a.PublishDate)
+    }))
+    .sort((x, y) => (y.published || 0) - (x.published || 0))
+    .slice(0, 8);
+}
+
 export default async function handler(req, res) {
-  const [vessels, bainbridge, seattle] = await Promise.allSettled([
+  const [vessels, bainbridge, seattle, alerts] = await Promise.allSettled([
     getJson('/vessels/rest/vessellocations'),
     getJson(`/terminals/rest/terminalsailingspace/${BAINBRIDGE}`),
-    getJson(`/terminals/rest/terminalsailingspace/${SEATTLE}`)
+    getJson(`/terminals/rest/terminalsailingspace/${SEATTLE}`),
+    getJson('/schedule/rest/alerts')
   ]);
 
-  const problems = [vessels, bainbridge, seattle]
+  const problems = [vessels, bainbridge, seattle, alerts]
     .filter(r => r.status === 'rejected')
     .map(r => String(r.reason && r.reason.message || r.reason));
 
@@ -85,6 +112,7 @@ export default async function handler(req, res) {
       [BAINBRIDGE]: bainbridge.status === 'fulfilled' ? trimSpace(bainbridge.value, SEATTLE) : null,
       [SEATTLE]: seattle.status === 'fulfilled' ? trimSpace(seattle.value, BAINBRIDGE) : null
     },
+    alerts: alerts.status === 'fulfilled' ? trimAlerts(alerts.value) : null,
     problems
   };
 

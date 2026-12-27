@@ -138,10 +138,9 @@ function mergeSchedule(base, extra) {
 
 async function loadFerryData() {
     const now = Date.now();
-    const [scheduleRes, liveRes, alertsRes] = await Promise.allSettled([
+    const [scheduleRes, liveRes] = await Promise.allSettled([
         fetchJson(`${API_URL}/schedule/${serviceDate(now, 0)}`),
-        fetchJson(LIVE_URL),
-        fetchJson(`${API_URL}/alerts`)
+        fetchJson(LIVE_URL)
     ]);
 
     const fresh = scheduleRes.status === 'fulfilled' ? readSchedule(scheduleRes.value) : null;
@@ -149,6 +148,7 @@ async function loadFerryData() {
         schedule = fresh;
         scheduleMode = false;
         nextDayAdded = false;
+        document.getElementById('alertBanner').classList.remove('active', 'error'); // connection is back
     } else if (!schedule) {
         schedule = backupSchedule(now);
         scheduleMode = true;
@@ -161,6 +161,7 @@ async function loadFerryData() {
         // Keep the last good copy of that piece for up to three minutes instead of blanking it.
         if (live && fresh.fetchedAt - live.fetchedAt < 3 * MIN) {
             if (!Array.isArray(fresh.vessels) && Array.isArray(live.vessels)) fresh.vessels = live.vessels;
+            if (!Array.isArray(fresh.alerts) && Array.isArray(live.alerts)) fresh.alerts = live.alerts;
             fresh.space = fresh.space || {};
             for (const key of Object.keys(live.space || {})) {
                 if (!Array.isArray(fresh.space[key]) && Array.isArray(live.space[key])) fresh.space[key] = live.space[key];
@@ -170,8 +171,6 @@ async function loadFerryData() {
     } else if (live && now - live.fetchedAt > 3 * MIN) {
         live = null; // too old to trust
     }
-
-    if (alertsRes.status === 'fulfilled') displayAlerts(alertsRes.value);
 
     // Late at night, once today's boats are gone, bring in tomorrow morning's.
     if (!scheduleMode && !nextDayAdded && pendingSailings(currentDirection, Date.now()).length < 3) {
@@ -450,16 +449,40 @@ function drawMap(state, now) {
     map.classList.add('active');
 }
 
-// WSF's standing advice on how early cars should arrive.
-function arriveEarly(now) {
-    const p = pacificParts(now);
-    const weekday = !['Sat', 'Sun'].includes(p.weekday);
-    if (currentDirection === 'bainbridge-seattle') {
-        return (weekday && p.hour >= 5 && p.hour <= 9) ? '45-60 min' : '20 min';
+// WSF's own service alerts for this route: title on show, full text on a tap.
+function renderAlerts() {
+    const box = document.getElementById('wsfAlerts');
+    const alerts = live && Array.isArray(live.alerts) ? live.alerts : null;
+    const signature = alerts ? alerts.map(a => a.id).join(',') : (live ? 'unavailable' : 'offline');
+    if (box.dataset.shown === signature) return; // unchanged: leave any opened alert open
+    box.dataset.shown = signature;
+    box.innerHTML = '';
+    if (!alerts || alerts.length === 0) {
+        const none = document.createElement('div');
+        none.className = 'alert-none';
+        none.textContent = alerts ? 'No WSF alerts for this route right now.' : 'WSF alerts are unavailable right now.';
+        box.appendChild(none);
+        return;
     }
-    if (weekday && p.hour >= 15 && p.hour <= 19) return '30-60 min';
-    if (!weekday && p.hour >= 10 && p.hour <= 16) return '20-30 min';
-    return '20 min';
+    for (const alert of alerts.slice(0, 5)) {
+        const item = document.createElement('details');
+        item.className = 'wsf-alert';
+        const title = document.createElement('summary');
+        title.textContent = alert.title;
+        item.appendChild(title);
+        if (alert.text) {
+            const text = document.createElement('p');
+            text.textContent = alert.text;
+            item.appendChild(text);
+        }
+        if (alert.published) {
+            const date = document.createElement('div');
+            date.className = 'alert-date';
+            date.textContent = 'Posted ' + new Date(alert.published).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: PACIFIC });
+            item.appendChild(date);
+        }
+        box.appendChild(item);
+    }
 }
 
 // ---------- drawing ----------
@@ -476,7 +499,7 @@ function render() {
 
     document.getElementById('liveLabel').textContent =
         scheduleMode ? 'BACKUP TIMETABLE' : (live ? 'LIVE DATA' : 'SCHEDULE ONLY');
-    setText('waitTime', arriveEarly(now));
+    renderAlerts();
 
     const altRow = document.getElementById('altRow');
     altRow.classList.remove('active');
@@ -659,24 +682,6 @@ function updateCountdown() {
 }
 
 // ---------- alerts, direction, camera, sharing ----------
-
-function displayAlerts(alerts) {
-    const alertBanner = document.getElementById('alertBanner');
-    if (scheduleMode) return; // keep the connection warning on screen
-    if (!Array.isArray(alerts) || alerts.length === 0) {
-        alertBanner.classList.remove('active', 'error');
-        return;
-    }
-    const alert = alerts[0];
-    setText('alertTitle', alert.AlertTitle || 'Service Alert');
-    setText('alertText', alert.AlertDescription || alert.Message || 'Service update in effect');
-    if (alert.AlertTitle && alert.AlertTitle.toLowerCase().includes('cancel')) {
-        alertBanner.classList.add('error');
-    } else {
-        alertBanner.classList.remove('error');
-    }
-    alertBanner.classList.add('active');
-}
 
 function showError(message) {
     const alertBanner = document.getElementById('alertBanner');
