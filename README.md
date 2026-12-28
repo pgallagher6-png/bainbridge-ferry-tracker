@@ -31,6 +31,12 @@ Later that evening, after comparing against another tracker and the WSDOT app:
 
 - **Full, and what to do about it** - when the next sailing has no drive-up space left, the top card reads "Full · next with space 7:15 PM" and the line under the map says when that boat will really leave and how much room it has
 
+Trimmed the same night, because the screen still had too many words:
+
+- **One line under the big time** - the countdown and the status together ("In about 38m · 27 min late")
+- **Car spaces once** - the pill on the top card only
+- **The map speaks for the boats** - the two boat sentences are gone; words appear only when there is no position to draw
+
 Live boat and space data come through `api/live.js` on Vercel. The printed schedule still comes
 through the Cloudflare Worker. If the live data is down the page shows the schedule alone.
 

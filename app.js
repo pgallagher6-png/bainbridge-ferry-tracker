@@ -435,18 +435,18 @@ function spaceText(space) {
 }
 
 function statusLine(state, space, dirName) {
-    if (space && space.cancelled) return { text: 'This sailing is cancelled', cls: 'alert' };
-    if (scheduleMode) return { text: 'Backup timetable only', cls: '' };
-    if (!state.vessel) return { text: live ? 'No live read on this boat' : 'Live boat data unavailable', cls: '' };
-    if (!state.live) return { text: 'Scheduled', cls: '' };
+    if (space && space.cancelled) return { text: 'This sailing is cancelled', cls: 'alert', alone: true };
+    if (scheduleMode) return { text: '', cls: '' };
+    if (!state.vessel) return { text: 'no live read', cls: '' };
+    if (!state.live) return { text: 'scheduled', cls: '' };
     if (state.lateMin >= 2) {
         // At our dock with no record of when it tied up: all we can say is how far past its time it is.
-        if (state.plan.phase === 'atOurDock' && state.plan.ready == null) return { text: `${state.lateMin} min behind schedule`, cls: 'warning' };
+        if (state.plan.phase === 'atOurDock' && state.plan.ready == null) return { text: `${state.lateMin} min behind`, cls: 'warning' };
         // The big time already shows when to expect it; this line says what it was meant to be and why.
-        if (state.floor) return { text: `Scheduled ${fmtTime(state.sailing.depart)} · boat still at ${DIRS[dirName].toName}`, cls: 'warning' };
-        return { text: `Scheduled ${fmtTime(state.sailing.depart)} · about ${state.lateMin} min late`, cls: 'warning' };
+        if (state.floor) return { text: `boat still at ${DIRS[dirName].toName}`, cls: 'warning' };
+        return { text: `${state.lateMin} min late`, cls: 'warning' };
     }
-    return { text: 'On time', cls: 'good' };
+    return { text: 'on time', cls: 'good' };
 }
 
 function boatLine(state, dirName, now) {
@@ -648,17 +648,15 @@ function render() {
         hero = null;
         setText('heroTitle', 'Next Departure');
         setText('nextDeparture', 'No more today');
+        document.getElementById('countdown').style.display = 'block';
         setText('countdown', 'Service resumes in the morning');
-        setText('boatNow', 'No sailings left to track.');
+        setText('boatNow', '');
         setText('boatOther', '');
         drawMap(null, now);
         const line = document.getElementById('delayLine');
         line.textContent = '';
         line.className = 'delay-line';
         line.style.display = 'none';
-        setText('spaceAvailable', '--');
-        document.getElementById('spaceAvailable').className = 'status-value';
-        setText('spaceSub', '');
         document.getElementById('spacePill').style.display = 'none';
         document.getElementById('scheduleList').innerHTML = '';
         document.getElementById('showAllBtn').style.display = 'none';
@@ -691,22 +689,22 @@ function render() {
 
     const status = statusLine(lead, leadSpace, dirName);
     const line = document.getElementById('delayLine');
+    // One line under the big time: the countdown and the boat's status together.
+    document.getElementById('countdown').style.display = 'none';
     line.style.display = 'inline-block';
-    line.textContent = status.text;
     line.className = 'delay-line ' + status.cls;
+    hero.status = status;
+    updateCountdown();
 
-    setText('boatNow', boatLine(lead, dirName, now));
+    // The map says where the boats are. Words only when there is no position to draw.
+    setText('boatNow', ((lead.vessel && lead.plan) || scheduleMode) ? '' : boatLine(lead, dirName, now));
     drawMap(lead, now);
     // A line for the other boat as well, so neither one is ever a mystery.
     const leadId = lead.vessel ? lead.vessel.id : null;
     const others = liveVessels().filter(v => v.id !== leadId).slice(0, 2);
-    setText('boatOther', others.map(v => vesselLine(v, now)).join(' '));
+    setText('boatOther', '');
 
     const space = spaceText(leadSpace);
-    const spaceEl = document.getElementById('spaceAvailable');
-    spaceEl.textContent = space ? space.text : '--';
-    spaceEl.className = 'status-value ' + (space ? space.cls : '');
-    setText('spaceSub', space ? space.sub : (live ? 'No count posted yet' : 'Count unavailable'));
     // This sailing is full: point at the first later one that still has room.
     const hasRoom = st => { const sp = spaceFor(st.sailing, dirName); return !!sp && !sp.cancelled && sp.driveUp > 0; };
     const leadFull = !!leadSpace && !leadSpace.cancelled && leadSpace.driveUp != null && leadSpace.driveUp <= 0;
@@ -718,7 +716,9 @@ function render() {
         pill.className = 'vessel-name space-pill ' + space.cls;
         pill.style.display = 'inline-block';
     } else {
-        pill.style.display = 'none';
+        pill.textContent = 'No car count yet';
+        pill.className = 'vessel-name space-pill';
+        pill.style.display = 'inline-block';
     }
 
     // The other boat worth knowing about.
@@ -830,6 +830,11 @@ function toggleShowAll() {
     render();
 }
 
+function setHeroLine(text) {
+    const s = hero.status;
+    setText('delayLine', !s ? text : s.alone ? s.text : s.text ? `${text} · ${s.text}` : text);
+}
+
 // Ticks every second.
 function updateCountdown() {
     if (!hero) return;
@@ -837,7 +842,7 @@ function updateCountdown() {
     if (hero.floorMin != null) {
         // The boat has not left the far dock, so this does not count down: it is the least it can be.
         const m = hero.floorMin;
-        setText('countdown', `At least ${m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'} away`);
+        setHeroLine(`At least ${m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'} away`);
         return;
     }
     const late = hero.live && hero.lateMin >= 2;
@@ -859,7 +864,7 @@ function updateCountdown() {
         } else {
             text = hero.live ? 'Due any minute' : 'Departing now';
         }
-        setText('countdown', text);
+        setHeroLine(text);
         return;
     }
     const minutes = Math.floor(diff / MIN);
@@ -872,7 +877,7 @@ function updateCountdown() {
     } else {
         text = `${minutes}m ${seconds}s`;
     }
-    setText('countdown', late ? `Leaves in about ${text}` : `In ${text}`);
+    setHeroLine(late ? `In about ${text}` : `In ${text}`);
 }
 
 // ---------- alerts, direction, camera, sharing ----------

@@ -324,7 +324,7 @@
 
         .delay-line {
             margin-top: 10px;
-            font-size: 15px;
+            font-size: 18px;
             font-weight: 600;
             padding: 8px 14px;
             border-radius: 10px;
@@ -381,6 +381,7 @@
         .map-boat-name.other { top: 61px; }
         #boatOther { margin-top: 6px; color: #555; }
         #boatOther:empty { display: none; }
+        #boatNow:empty { display: none; }
         .map-boat-name { position: absolute; top: 9px; font-size: 11px; font-weight: 700; color: #0a3d2b; transform: translateX(-50%); white-space: nowrap; transition: left 1s linear; }
 
         .status-sub {
@@ -529,11 +530,6 @@
             </div>
 
             <div class="alt-row" id="altRow"></div>
-
-            <div class="space-row">
-                <span class="status-label">Car spaces</span>
-                <span><span class="status-value" id="spaceAvailable">--</span> <span class="status-sub" id="spaceSub"></span></span>
-            </div>
 
             <div class="wsf-alerts">
                 <div class="status-label">WSF alerts</div>
