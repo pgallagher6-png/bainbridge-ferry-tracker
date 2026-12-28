@@ -27,7 +27,7 @@ Added that evening, after a boat sat at the dock half an hour late:
 Later that evening, after comparing against another tracker and the WSDOT app:
 
 - **Car count stays** - WSF drops a sailing's count once its printed time passes, even while the boat is still loading. The last count is kept and shown with the time it is from ("76 car spaces left at 5:34 PM")
-- **A leaving time for a late boat at the dock** - from when the boat tied up plus a normal stop, in place of the printed time. Both of these rely on the page or the server having seen the boat come in; opened cold, the page says "Still at the dock" and how far behind it is
+- **A leaving time for a late boat at the dock** - from when the boat tied up plus a normal stop, in place of the printed time. Both of these rely on the page or the server having seen the boat come in; opened cold, the page says "Still at the dock" and how far behind it is. Once the estimate has passed, the line under the time counts how long the boat has sat ("At the dock 20 min")
 
 Live boat and space data come through `api/live.js` on Vercel. The printed schedule still comes
 through the Cloudflare Worker. If the live data is down the page shows the schedule alone.

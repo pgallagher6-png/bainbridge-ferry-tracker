@@ -835,12 +835,20 @@ function updateCountdown() {
 
     if (diff <= 0) {
         const atDock = hero.plan && hero.plan.phase === 'atOurDock';
-        // "Any minute" stops being true after a while: five minutes past a normal stop when we know
-        // when the boat tied up, ten past the printed time when we do not.
-        const known = atDock && hero.plan.ready != null;
-        const held = atDock && (known ? now - hero.plan.ready >= 5 * MIN : hero.lateMin >= 10);
-        setText('countdown', held ? (known ? 'Held at the dock' : 'Still at the dock')
-            : atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
+        // Once the estimate has run out, show a fact in place of a guess: how long the boat has sat.
+        // A boat that came in early gets five minutes of "any minute" first. With no record of when
+        // it tied up, all we can say after ten minutes is that it is still there.
+        const known = atDock && hero.plan.ready != null && hero.vessel && hero.vessel.arrivedAt != null;
+        const cameInLate = known && hero.plan.ready > hero.sailing.depart;
+        let text;
+        if (known && now - hero.plan.ready >= (cameInLate ? 0 : 5 * MIN)) {
+            text = `At the dock ${Math.max(1, Math.round((now - hero.vessel.arrivedAt) / MIN))} min`;
+        } else if (atDock) {
+            text = (!known && hero.lateMin >= 10) ? 'Still at the dock' : 'Leaving any minute';
+        } else {
+            text = hero.live ? 'Due any minute' : 'Departing now';
+        }
+        setText('countdown', text);
         return;
     }
     const minutes = Math.floor(diff / MIN);
