@@ -247,6 +247,7 @@ function vesselPlan(v, dirName, now) {
     // Far dock to leaving our dock: crossing plus time at our dock.
     const comeBack = (from, next) => cross + dockTime(from, next);
     let phase = 'unknown', target = null, expected = null;
+    let floor = false; // true when `expected` is only the soonest possible: it slides while the boat sits
 
     if (v.atDock && v.from === d.from) {
         // Sitting at our dock.
@@ -265,7 +266,12 @@ function vesselPlan(v, dirName, now) {
         phase = 'atFarDock';
         const after = sched != null ? sched : now - 5 * MIN;
         target = list.find(s => s.depart > after);
-        if (target) expected = Math.max(target.depart, Math.max(sched || now, now) + comeBack(sched, target.depart));
+        if (target) {
+            const soonest = Math.max(sched || now, now) + comeBack(sched, target.depart);
+            expected = Math.max(target.depart, soonest);
+            // Past its own departure time and still tied up: every minute it sits pushes this back.
+            floor = soonest > target.depart && (sched == null || now > sched + 2 * MIN);
+        }
     } else if (!v.atDock && v.from === d.from) {
         // Just left us; it has to go over and come back.
         phase = 'outbound';
@@ -283,12 +289,12 @@ function vesselPlan(v, dirName, now) {
             expected = target.depart;
         }
     }
-    return { phase, target, expected, eta };
+    return { phase, target, expected, eta, floor };
 }
 
 function sailingState(sailing, dirName, now, plans) {
     const v = vesselFor(sailing);
-    const state = { sailing, vessel: v, plan: null, live: false, expected: null, lateMin: 0, departed: sailing.depart < now };
+    const state = { sailing, vessel: v, plan: null, live: false, expected: null, floor: false, lateMin: 0, departed: sailing.depart < now };
     if (!v) return state;
 
     if (!plans.has(v.id)) plans.set(v.id, vesselPlan(v, dirName, now));
@@ -301,6 +307,7 @@ function sailingState(sailing, dirName, now, plans) {
         state.live = true;
         state.departed = false;
         state.expected = plan.expected;
+        state.floor = plan.floor;
         state.lateMin = Math.max(0, Math.round((plan.expected - sailing.depart) / MIN));
     } else if (sailing.depart < plan.target.depart) {
         // The boat has already moved on to a later trip.
@@ -311,6 +318,11 @@ function sailingState(sailing, dirName, now, plans) {
     // Never hang on to a sailing for hours on the strength of stale data.
     if (!state.departed && sailing.depart < now - 3 * 60 * MIN) state.departed = true;
     return state;
+}
+
+// When a sailing is really expected to go: the live estimate if there is one, else the printed time.
+function effectiveDepart(state) {
+    return state.live && state.expected != null ? state.expected : state.sailing.depart;
 }
 
 function pendingSailings(dirName, now) {
@@ -337,14 +349,16 @@ function spaceText(space) {
     return { text: String(space.driveUp), cls, sub: space.max ? `of ${space.max} open` : 'open' };
 }
 
-function statusLine(state, space) {
+function statusLine(state, space, dirName) {
     if (space && space.cancelled) return { text: 'This sailing is cancelled', cls: 'alert' };
     if (scheduleMode) return { text: 'Backup timetable only', cls: '' };
     if (!state.vessel) return { text: live ? 'No live read on this boat' : 'Live boat data unavailable', cls: '' };
     if (!state.live) return { text: 'Scheduled', cls: '' };
     if (state.lateMin >= 2) {
         if (state.plan.phase === 'atOurDock') return { text: `Still at the dock · ${state.lateMin} min late`, cls: 'warning' };
-        return { text: `About ${state.lateMin} min late · expect ${fmtTime(state.expected)}`, cls: 'warning' };
+        // The big time already shows when to expect it; this line says what it was meant to be and why.
+        if (state.floor) return { text: `Scheduled ${fmtTime(state.sailing.depart)} · boat still at ${DIRS[dirName].toName}`, cls: 'warning' };
+        return { text: `Scheduled ${fmtTime(state.sailing.depart)} · about ${state.lateMin} min late`, cls: 'warning' };
     }
     return { text: 'On time', cls: 'good' };
 }
@@ -393,6 +407,35 @@ function boatLine(state, dirName, now) {
     }
 }
 
+// One plain line for any boat on the route, whichever sailing the screen is leading with.
+function vesselLine(v, now) {
+    const place = id => (id === 3 ? 'Bainbridge' : id === 7 ? 'Seattle' : null);
+    const name = `M/V ${v.name}`;
+    const from = place(v.from), to = place(v.to);
+    const sched = v.scheduledDeparture;
+    if (v.atDock && from) {
+        let text = `${name} is at the ${from} dock`;
+        if (sched && now > sched + 2 * MIN) {
+            text += `, ${Math.round((now - sched) / MIN)} min past its ${fmtTime(sched)} departure`;
+        } else if (sched) {
+            text += `, due to leave at ${fmtTime(sched)}`;
+        }
+        return text + '.';
+    }
+    if (!v.atDock && to) {
+        const eta = v.eta || (v.leftDock ? v.leftDock + CROSSING_MIN * MIN : null);
+        let text = `${name} is crossing to ${to}`;
+        if (eta) text += `, due ${v.eta ? '' : 'about '}${fmtTime(eta)}`;
+        text += '.';
+        if (v.leftDock && sched && from) {
+            const late = Math.round((v.leftDock - sched) / MIN);
+            text += late >= 2 ? ` It left ${from} ${late} min late.` : ` It left ${from} on time.`;
+        }
+        return text;
+    }
+    return `${name} is in service, position unclear.`;
+}
+
 // ---------- the little map ----------
 
 // Bainbridge is the west end (0), Seattle the east end (1).
@@ -417,35 +460,46 @@ function mapLeft(fraction) {
     return `calc(58px + (100% - 108px) * ${fraction.toFixed(4)})`;
 }
 
+function placeMarker(boatId, arrowId, nameId, v, fraction, nameFraction) {
+    document.getElementById(boatId).style.left = mapLeft(fraction);
+    // An arrow in the marker shows which way the boat is heading; none while it sits at a dock.
+    const arrow = document.getElementById(arrowId);
+    arrow.style.display = v.atDock ? 'none' : 'block';
+    arrow.style.transform = v.to === 3 ? 'rotate(180deg)' : 'none';
+    const name = document.getElementById(nameId);
+    name.textContent = v.name;
+    name.style.left = mapLeft(nameFraction);
+}
+
+// Both boats are always drawn. The one the big card is about gets the larger marker.
 function drawMap(state, now) {
     const map = document.getElementById('routeMap');
-    const lead = state && state.vessel;
+    const boats = liveVessels();
+    const lead = (state && state.vessel) || boats[0];
     if (!lead) {
         map.classList.remove('active');
         return;
     }
     const fraction = crossingFraction(lead, now);
-    document.getElementById('mapBoat').style.left = mapLeft(fraction);
-    // An arrow in the marker shows which way the boat is heading; none while it sits at a dock.
-    const arrow = document.getElementById('mapArrow');
-    arrow.style.display = lead.atDock ? 'none' : 'block';
-    arrow.style.transform = lead.to === 3 ? 'rotate(180deg)' : 'none';
-    const name = document.getElementById('mapBoatName');
-    name.textContent = lead.name;
     // Keep the name clear of the edges.
-    name.style.left = mapLeft(Math.min(0.86, Math.max(0.14, fraction)));
+    placeMarker('mapBoat', 'mapArrow', 'mapBoatName', lead, fraction, Math.min(0.86, Math.max(0.14, fraction)));
 
     const otherEl = document.getElementById('mapOther');
-    const other = liveVessels().find(v => v.id !== lead.id);
+    const otherName = document.getElementById('mapOtherName');
+    const other = boats.find(v => v.id !== lead.id);
     if (other) {
-        otherEl.style.left = mapLeft(crossingFraction(other, now));
-        otherEl.style.display = 'block';
-        otherEl.title = other.name;
+        const otherFraction = crossingFraction(other, now);
+        // The second boat's name sits below the line so the two names never run together.
+        placeMarker('mapOther', 'mapOtherArrow', 'mapOtherName', other, otherFraction, Math.min(0.78, Math.max(0.22, otherFraction)));
+        otherEl.style.display = 'flex';
+        otherName.style.display = 'block';
     } else {
         otherEl.style.display = 'none';
+        otherName.style.display = 'none';
     }
-    const place = fraction < 0.03 ? 'at Bainbridge' : fraction > 0.97 ? 'at Seattle' : 'on the crossing';
-    map.setAttribute('aria-label', `Map of the crossing: ${lead.name} is ${place}` + (other ? `, ${other.name} is the smaller marker` : ''));
+    const where = f => (f < 0.03 ? 'at Bainbridge' : f > 0.97 ? 'at Seattle' : 'on the crossing');
+    map.setAttribute('aria-label', `Map of the crossing: ${lead.name} is ${where(fraction)}` +
+        (other ? `, ${other.name} is ${where(crossingFraction(other, now))}` : ''));
     map.classList.add('active');
 }
 
@@ -510,6 +564,7 @@ function render() {
         setText('nextDeparture', 'No more today');
         setText('countdown', 'Service resumes in the morning');
         setText('boatNow', 'No sailings left to track.');
+        setText('boatOther', '');
         drawMap(null, now);
         const line = document.getElementById('delayLine');
         line.textContent = '';
@@ -528,18 +583,25 @@ function render() {
     // A cancelled sailing never leads; it stays in the list below, marked Cancelled.
     const running = pending.filter(st => { const sp = spaceFor(st.sailing, dirName); return !(sp && sp.cancelled); });
     const pool = running.length ? running : pending;
-    const nextAny = pool[0];
-    const nextUsual = pool.find(st => isPinned(st.sailing, dirName)) || null;
+    // Follow the boats, not the timetable slot: a sailing whose boat is stuck behind a later one
+    // does not get to hold the top of the screen.
+    const byReal = pool.slice().sort((a, b) => effectiveDepart(a) - effectiveDepart(b));
+    const nextAny = byReal[0];
+    const nextUsual = byReal.find(st => isPinned(st.sailing, dirName)) || null;
     const leadWithUsual = nextUsual && nextUsual.sailing.depart - now <= LEAD_WITH_USUAL_MIN * MIN;
     const lead = leadWithUsual ? nextUsual : nextAny;
     const leadSpace = spaceFor(lead.sailing, dirName);
     const leadIsUsual = isPinned(lead.sailing, dirName);
 
+    // A late boat that is not yet at our dock: the big time is when to expect it, not the printed time.
+    const leadLate = lead.live && lead.lateMin >= 2 && lead.plan.phase !== 'atOurDock' && !(leadSpace && leadSpace.cancelled);
     hero = lead;
-    setText('heroTitle', leadIsUsual ? 'Your Usual Sailing' : 'Next Departure');
-    setText('nextDeparture', fmtTime(lead.sailing.depart));
+    hero.showExpected = leadLate;
+    hero.floorMin = leadLate && lead.floor ? Math.ceil((lead.expected - now) / MIN) : null;
+    setText('heroTitle', (leadIsUsual ? 'Your Usual Sailing' : 'Next Departure') + (hero.floorMin != null ? ' · No Sooner Than' : ''));
+    setText('nextDeparture', fmtTime(leadLate ? lead.expected : lead.sailing.depart));
 
-    const status = statusLine(lead, leadSpace);
+    const status = statusLine(lead, leadSpace, dirName);
     const line = document.getElementById('delayLine');
     line.style.display = 'inline-block';
     line.textContent = status.text;
@@ -547,6 +609,10 @@ function render() {
 
     setText('boatNow', boatLine(lead, dirName, now));
     drawMap(lead, now);
+    // A line for the other boat as well, so neither one is ever a mystery.
+    const leadId = lead.vessel ? lead.vessel.id : null;
+    const others = liveVessels().filter(v => v.id !== leadId).slice(0, 2);
+    setText('boatOther', others.map(v => vesselLine(v, now)).join(' '));
 
     const space = spaceText(leadSpace);
     const spaceEl = document.getElementById('spaceAvailable');
@@ -563,11 +629,21 @@ function render() {
     }
 
     // The other boat worth knowing about.
-    if (pending[0] !== nextAny && pending[0].sailing.depart < lead.sailing.depart) {
+    const firstSpace = spaceFor(pending[0].sailing, dirName);
+    const passed = pool.find(st => st !== lead && st.sailing.depart < lead.sailing.depart);
+    if (pending[0] !== lead && firstSpace && firstSpace.cancelled && pending[0].sailing.depart < lead.sailing.depart) {
         altRow.textContent = `The ${fmtTime(pending[0].sailing.depart)} sailing is cancelled.`;
+        altRow.classList.add('active');
+    } else if (lead === nextAny && passed) {
+        // An earlier sailing whose boat is so far behind that this one should go first.
+        altRow.textContent = `The ${fmtTime(passed.sailing.depart)} sailing is further behind: no sooner than ${fmtTime(effectiveDepart(passed))}.`;
         altRow.classList.add('active');
     } else if (lead !== nextAny) {
         altRow.textContent = `Sooner boat: ${describeShort(nextAny, dirName)}`;
+        altRow.classList.add('active');
+    } else if (lead.live && lead.plan.phase === 'atOurDock' && lead.lateMin >= 10 && byReal.find(st => st !== lead)) {
+        // The boat at our dock is badly held up: say what the other boat is doing.
+        altRow.textContent = `Next boat: ${describeShort(byReal.find(st => st !== lead), dirName)}`;
         altRow.classList.add('active');
     } else if (nextUsual && nextUsual !== lead) {
         altRow.textContent = `Your next usual: ${describeShort(nextUsual, dirName)}`;
@@ -659,13 +735,20 @@ function toggleShowAll() {
 function updateCountdown() {
     if (!hero) return;
     const now = Date.now();
+    if (hero.floorMin != null) {
+        // The boat has not left the far dock, so this does not count down: it is the least it can be.
+        const m = hero.floorMin;
+        setText('countdown', `At least ${m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'} away`);
+        return;
+    }
     const late = hero.live && hero.lateMin >= 2;
     const target = late ? hero.expected : hero.sailing.depart;
     const diff = target - now;
 
     if (diff <= 0) {
         const atDock = hero.plan && hero.plan.phase === 'atOurDock';
-        setText('countdown', atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
+        const held = atDock && hero.lateMin >= 10; // "any minute" stops being true after ten of them
+        setText('countdown', held ? 'Held at the dock' : atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
         return;
     }
     const minutes = Math.floor(diff / MIN);

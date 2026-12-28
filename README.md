@@ -18,6 +18,12 @@ Real-time ferry tracker for the Bainbridge Island - Seattle route. Live data fro
 - **Where the boat is now** - at which dock, or crossing and when it is due
 - **Usual sailings** - star a sailing and it leads the screen when it is within three hours (stars are kept on the phone)
 
+Added that evening, after a boat sat at the dock half an hour late:
+
+- **Follows the boats** - the top card goes to whichever sailing will really leave first, and a late boat's big time is when to expect it. While the boat has not left the far dock it reads "no sooner than", because that time slips for as long as the boat sits
+- **Both boats, always** - each is named on the map with its heading, and each has its own status line
+- **Held at the dock** - a boat ten or more minutes late at the near dock says so, and the next boat is shown under the map
+
 Live boat and space data come through `api/live.js` on Vercel. The printed schedule still comes
 through the Cloudflare Worker. If the live data is down the page shows the schedule alone.
 

@@ -374,9 +374,13 @@
             display: flex; align-items: center; justify-content: center;
         }
         .map-boat.other {
-            top: 39px; width: 16px; height: 16px; margin-left: -8px;
-            background: #8fa89c; border-width: 2px; box-shadow: none;
+            top: 37px; width: 20px; height: 20px; margin-left: -10px;
+            background: #6f8f82; border-width: 2px; box-shadow: none;
         }
+        .map-boat-name.other { font-weight: 600; color: #4a6358; display: none; }
+        .map-boat-name.other { top: 61px; }
+        #boatOther { margin-top: 6px; color: #555; }
+        #boatOther:empty { display: none; }
         .map-boat-name { position: absolute; top: 9px; font-size: 11px; font-weight: 700; color: #0a3d2b; transform: translateX(-50%); white-space: nowrap; transition: left 1s linear; }
 
         .status-sub {
@@ -458,7 +462,7 @@
         .wsf-alert p { font-size: 14px; line-height: 1.45; color: #444; padding: 0 0 12px 18px; }
         .wsf-alert .alert-date { font-size: 12px; color: #666; padding: 0 0 12px 18px; }
         .alert-none { font-size: 14px; color: #666; padding: 8px 0 10px; }
-        .alt-row { margin: 14px 0 0; }
+        .alt-row { margin: 0 0 14px; }
         .alert-banner { margin: 14px 0 0; }
         .share-wrap { margin: 18px 0 6px; }
         .footer-info { color: #666666; opacity: 1; margin-top: 24px; }
@@ -513,14 +517,18 @@
                     <div class="map-track"></div>
                     <div class="map-dock west"></div>
                     <div class="map-dock east"></div>
-                    <div class="map-boat other" id="mapOther"></div>
+                    <div class="map-boat other" id="mapOther"><svg id="mapOtherArrow" aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></div>
                     <div class="map-boat" id="mapBoat"><svg id="mapArrow" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></div>
                     <div class="map-boat-name" id="mapBoatName"></div>
+                    <div class="map-boat-name other" id="mapOtherName"></div>
                     <div class="map-place west">Bainbridge</div>
                     <div class="map-place east">Seattle</div>
                 </div>
                 <div id="boatNow">Checking...</div>
+                <div id="boatOther"></div>
             </div>
+
+            <div class="alt-row" id="altRow"></div>
 
             <div class="space-row">
                 <span class="status-label">Car spaces</span>
@@ -531,8 +539,6 @@
                 <div class="status-label">WSF alerts</div>
                 <div id="wsfAlerts"><div class="alert-none">Checking...</div></div>
             </div>
-
-            <div class="alt-row" id="altRow"></div>
 
             <div class="share-wrap">
                 <button onclick="shareFerry(this)" style="width: 100%; padding: 12px; background: white; border: 2px solid #14724d; border-radius: 8px; color: #14724d; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
