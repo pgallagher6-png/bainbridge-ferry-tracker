@@ -13,6 +13,7 @@ const PACIFIC = 'America/Los_Angeles';
 const CROSSING_MIN = 35;          // dock to dock
 const LEAD_WITH_USUAL_MIN = 180;  // a starred sailing leads the screen when it is this close
 const PIN_STORE = 'ferryUsualSailings';
+const MEMORY_STORE = 'ferryLiveMemory';
 
 const DIRS = {
     'bainbridge-seattle': { key: 'toSeattle', from: 3, to: 7, fromName: 'Bainbridge', toName: 'Seattle' },
@@ -105,6 +106,79 @@ function togglePin(key, dirName) {
     render();
 }
 
+// ---------- what WSF stops telling us (kept on this phone) ----------
+//
+// WSF drops a sailing's car count once its printed time passes, even while the boat is still
+// loading, and never says when a boat tied up. The server remembers both when it can; this is
+// the phone's own copy, so a boat held at the dock keeps its count and gets a leaving estimate.
+
+// Adds back the last count seen for sailings whose printed time has passed, marked with `asOf`.
+function withRemembered(memory, terminal, rows, now) {
+  if (!Array.isArray(rows)) return rows;
+  const have = new Set();
+  for (const row of rows) {
+    if (row.depart == null) continue;
+    have.add(row.depart);
+    if (row.asOf == null && (row.driveUp != null || row.cancelled)) {
+      memory[`${terminal}:${row.depart}`] = { row, seenAt: now };
+    }
+  }
+  const out = rows.slice();
+  for (const key of Object.keys(memory)) {
+    const entry = memory[key];
+    if (now - entry.row.depart > 180 * MIN) { delete memory[key]; continue; }
+    if (!key.startsWith(`${terminal}:`) || have.has(entry.row.depart)) continue;
+    if (entry.row.depart > now + MIN) continue; // not yet due: WSF left it out for some other reason
+    out.push({ ...entry.row, asOf: entry.seenAt });
+  }
+  return out.sort((a, b) => (a.depart || 0) - (b.depart || 0));
+}
+
+// Sets v.arrivedAt when we watched this boat come in to the dock it is sitting at.
+function noteArrival(memory, v, now) {
+  const before = memory[v.id];
+  if (!v.atDock) {
+    memory[v.id] = { atDock: false, to: v.to, eta: v.eta, seenAt: now };
+    return;
+  }
+  if (before && before.atDock && before.at === v.from) {
+    if (v.arrivedAt == null) v.arrivedAt = before.arrivedAt;
+    else before.arrivedAt = v.arrivedAt;
+    before.seenAt = now;
+    return;
+  }
+  let arrivedAt = v.arrivedAt != null ? v.arrivedAt : null;
+  if (arrivedAt == null && before && !before.atDock && before.to === v.from) {
+    if (now - before.seenAt <= 2 * MIN) {
+      arrivedAt = Math.round((before.seenAt + now) / 2);           // saw it tie up, near enough
+    } else if (before.eta && before.eta >= before.seenAt - 2 * MIN && before.eta <= now && now - before.eta <= 45 * MIN) {
+      arrivedAt = before.eta;                                       // nobody was watching: WSF's own estimate
+    }
+  }
+  memory[v.id] = { atDock: true, at: v.from, arrivedAt, seenAt: now };
+  v.arrivedAt = arrivedAt;
+}
+
+function applyMemory(fresh) {
+    let memory = { boats: {}, space: {} };
+    try {
+        const saved = JSON.parse(localStorage.getItem(MEMORY_STORE) || '{}');
+        if (saved && typeof saved === 'object') memory = { boats: saved.boats || {}, space: saved.space || {} };
+    } catch (e) {
+        // nothing saved, or private browsing
+    }
+    const now = fresh.fetchedAt;
+    for (const v of (Array.isArray(fresh.vessels) ? fresh.vessels : [])) noteArrival(memory.boats, v, now);
+    for (const terminal of Object.keys(fresh.space || {})) {
+        fresh.space[terminal] = withRemembered(memory.space, terminal, fresh.space[terminal], now);
+    }
+    try {
+        localStorage.setItem(MEMORY_STORE, JSON.stringify(memory));
+    } catch (e) {
+        // private browsing: it simply will not last past this page
+    }
+}
+
 // ---------- loading ----------
 
 async function init() {
@@ -167,6 +241,7 @@ async function loadFerryData() {
                 if (!Array.isArray(fresh.space[key]) && Array.isArray(live.space[key])) fresh.space[key] = live.space[key];
             }
         }
+        applyMemory(fresh);
         live = fresh;
     } else if (live && now - live.fetchedAt > 3 * MIN) {
         live = null; // too old to trust
@@ -248,13 +323,21 @@ function vesselPlan(v, dirName, now) {
     const comeBack = (from, next) => cross + dockTime(from, next);
     let phase = 'unknown', target = null, expected = null;
     let floor = false; // true when `expected` is only the soonest possible: it slides while the boat sits
+    let ready = null;  // at our dock, running late: when it should be loaded and gone, from when it tied up
 
     if (v.atDock && v.from === d.from) {
         // Sitting at our dock.
         phase = 'atOurDock';
         target = sched != null ? list.find(s => s.depart >= sched - 3 * MIN)
                                : list.find(s => s.depart >= now - 20 * MIN);
-        if (target) expected = Math.max(target.depart, now);
+        if (target) {
+            // A boat that tied up too late to make its time needs a normal stop to unload and load.
+            // One that came in with time to spare was ready at its printed time.
+            if (v.arrivedAt != null) {
+                ready = v.arrivedAt > target.depart - 8 * MIN ? v.arrivedAt + turn : target.depart;
+            }
+            expected = Math.max(target.depart, now, ready || 0);
+        }
     } else if (!v.atDock && v.to === d.from) {
         // On its way over to us.
         phase = 'inbound';
@@ -289,7 +372,7 @@ function vesselPlan(v, dirName, now) {
             expected = target.depart;
         }
     }
-    return { phase, target, expected, eta, floor };
+    return { phase, target, expected, eta, floor, ready };
 }
 
 function sailingState(sailing, dirName, now, plans) {
@@ -341,12 +424,14 @@ function spaceFor(sailing, dirName) {
 
 function spaceText(space) {
     if (!space) return null;
-    if (space.cancelled) return { text: 'Cancelled', cls: 'alert', sub: '' };
+    if (space.cancelled) return { text: 'Cancelled', cls: 'alert', sub: '', asOf: '' };
     if (space.driveUp == null) return null;
     const share = space.max ? space.driveUp / space.max : 1;
     const cls = space.driveUp <= 0 ? 'alert' : share < 0.1 ? 'alert' : share < 0.35 ? 'warning' : 'good';
-    if (space.driveUp <= 0) return { text: 'Full', cls, sub: space.max ? `0 of ${space.max} spaces` : '' };
-    return { text: String(space.driveUp), cls, sub: space.max ? `of ${space.max} open` : 'open' };
+    // WSF has stopped posting this sailing's count: say when the number is from.
+    const asOf = space.asOf != null ? ` at ${fmtTime(space.asOf)}` : '';
+    if (space.driveUp <= 0) return { text: 'Full', cls, asOf, sub: (space.max ? `0 of ${space.max} spaces` : '') + asOf };
+    return { text: String(space.driveUp), cls, asOf, sub: (space.max ? `of ${space.max} open` : 'open') + asOf };
 }
 
 function statusLine(state, space, dirName) {
@@ -355,7 +440,8 @@ function statusLine(state, space, dirName) {
     if (!state.vessel) return { text: live ? 'No live read on this boat' : 'Live boat data unavailable', cls: '' };
     if (!state.live) return { text: 'Scheduled', cls: '' };
     if (state.lateMin >= 2) {
-        if (state.plan.phase === 'atOurDock') return { text: `Still at the dock · ${state.lateMin} min late`, cls: 'warning' };
+        // At our dock with no record of when it tied up: all we can say is how far past its time it is.
+        if (state.plan.phase === 'atOurDock' && state.plan.ready == null) return { text: `${state.lateMin} min behind schedule`, cls: 'warning' };
         // The big time already shows when to expect it; this line says what it was meant to be and why.
         if (state.floor) return { text: `Scheduled ${fmtTime(state.sailing.depart)} · boat still at ${DIRS[dirName].toName}`, cls: 'warning' };
         return { text: `Scheduled ${fmtTime(state.sailing.depart)} · about ${state.lateMin} min late`, cls: 'warning' };
@@ -593,8 +679,10 @@ function render() {
     const leadSpace = spaceFor(lead.sailing, dirName);
     const leadIsUsual = isPinned(lead.sailing, dirName);
 
-    // A late boat that is not yet at our dock: the big time is when to expect it, not the printed time.
-    const leadLate = lead.live && lead.lateMin >= 2 && lead.plan.phase !== 'atOurDock' && !(leadSpace && leadSpace.cancelled);
+    // A late boat: the big time is when to expect it, not the printed time. For a boat at our dock
+    // that needs to know when it tied up; without that the printed time stays.
+    const leadLate = lead.live && lead.lateMin >= 2 && !(leadSpace && leadSpace.cancelled) &&
+        (lead.plan.phase !== 'atOurDock' || lead.plan.ready != null);
     hero = lead;
     hero.showExpected = leadLate;
     hero.floorMin = leadLate && lead.floor ? Math.ceil((lead.expected - now) / MIN) : null;
@@ -621,7 +709,7 @@ function render() {
     setText('spaceSub', space ? space.sub : (live ? 'No count posted yet' : 'Count unavailable'));
     const pill = document.getElementById('spacePill');
     if (space) {
-        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces left`;
+        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces left${space.asOf}`;
         pill.className = 'vessel-name space-pill ' + space.cls;
         pill.style.display = 'inline-block';
     } else {
@@ -747,8 +835,12 @@ function updateCountdown() {
 
     if (diff <= 0) {
         const atDock = hero.plan && hero.plan.phase === 'atOurDock';
-        const held = atDock && hero.lateMin >= 10; // "any minute" stops being true after ten of them
-        setText('countdown', held ? 'Held at the dock' : atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
+        // "Any minute" stops being true after a while: five minutes past a normal stop when we know
+        // when the boat tied up, ten past the printed time when we do not.
+        const known = atDock && hero.plan.ready != null;
+        const held = atDock && (known ? now - hero.plan.ready >= 5 * MIN : hero.lateMin >= 10);
+        setText('countdown', held ? (known ? 'Held at the dock' : 'Still at the dock')
+            : atDock ? 'Leaving any minute' : (hero.live ? 'Due any minute' : 'Departing now'));
         return;
     }
     const minutes = Math.floor(diff / MIN);

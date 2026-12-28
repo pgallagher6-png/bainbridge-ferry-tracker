@@ -8,6 +8,64 @@ const BAINBRIDGE = 3;
 const SEATTLE = 7;
 const ROUTE = 5; // Seattle / Bainbridge Island
 
+const MIN = 60000;
+
+// Two things WSF stops telling us the moment we most want them:
+//   - the car count for a sailing, which it drops once the printed time passes, even if the boat
+//     is still loading at the dock
+//   - when a boat tied up, which is what says how soon a late boat can leave again
+// Both are remembered here for as long as this copy of the function stays warm. That is best
+// effort only (a cold start forgets), so the page keeps its own copy on the phone as well.
+const spaceMemory = {}; // "terminal:depart" -> { row, seenAt }
+const boatMemory = {};  // vessel id -> last state seen
+
+// Adds back the last count seen for sailings whose printed time has passed, marked with `asOf`.
+function withRemembered(memory, terminal, rows, now) {
+  if (!Array.isArray(rows)) return rows;
+  const have = new Set();
+  for (const row of rows) {
+    if (row.depart == null) continue;
+    have.add(row.depart);
+    if (row.asOf == null && (row.driveUp != null || row.cancelled)) {
+      memory[`${terminal}:${row.depart}`] = { row, seenAt: now };
+    }
+  }
+  const out = rows.slice();
+  for (const key of Object.keys(memory)) {
+    const entry = memory[key];
+    if (now - entry.row.depart > 180 * MIN) { delete memory[key]; continue; }
+    if (!key.startsWith(`${terminal}:`) || have.has(entry.row.depart)) continue;
+    if (entry.row.depart > now + MIN) continue; // not yet due: WSF left it out for some other reason
+    out.push({ ...entry.row, asOf: entry.seenAt });
+  }
+  return out.sort((a, b) => (a.depart || 0) - (b.depart || 0));
+}
+
+// Sets v.arrivedAt when we watched this boat come in to the dock it is sitting at.
+function noteArrival(memory, v, now) {
+  const before = memory[v.id];
+  if (!v.atDock) {
+    memory[v.id] = { atDock: false, to: v.to, eta: v.eta, seenAt: now };
+    return;
+  }
+  if (before && before.atDock && before.at === v.from) {
+    if (v.arrivedAt == null) v.arrivedAt = before.arrivedAt;
+    else before.arrivedAt = v.arrivedAt;
+    before.seenAt = now;
+    return;
+  }
+  let arrivedAt = v.arrivedAt != null ? v.arrivedAt : null;
+  if (arrivedAt == null && before && !before.atDock && before.to === v.from) {
+    if (now - before.seenAt <= 2 * MIN) {
+      arrivedAt = Math.round((before.seenAt + now) / 2);           // saw it tie up, near enough
+    } else if (before.eta && before.eta >= before.seenAt - 2 * MIN && before.eta <= now && now - before.eta <= 45 * MIN) {
+      arrivedAt = before.eta;                                       // nobody was watching: WSF's own estimate
+    }
+  }
+  memory[v.id] = { atDock: true, at: v.from, arrivedAt, seenAt: now };
+  v.arrivedAt = arrivedAt;
+}
+
 // WSF writes dates as "/Date(1798397700000-0800)/"
 function toMs(value) {
   const match = /\/Date\((-?\d+)/.exec(value || '');
@@ -44,6 +102,7 @@ function trimVessel(v) {
     lat: v.Latitude ?? null,
     lon: v.Longitude ?? null,
     speed: v.Speed ?? null,
+    arrivedAt: null, // filled in by noteArrival when known
     timeStamp: toMs(v.TimeStamp)
   };
 }
@@ -104,13 +163,19 @@ export default async function handler(req, res) {
     .filter(r => r.status === 'rejected')
     .map(r => String(r.reason && r.reason.message || r.reason));
 
+  const now = Date.now();
+  const boats = vessels.status === 'fulfilled' && Array.isArray(vessels.value)
+    ? vessels.value.filter(onRoute).map(trimVessel) : null;
+  for (const v of boats || []) noteArrival(boatMemory, v, now);
+
   const body = {
-    fetchedAt: Date.now(),
-    vessels: vessels.status === 'fulfilled' && Array.isArray(vessels.value)
-      ? vessels.value.filter(onRoute).map(trimVessel) : null,
+    fetchedAt: now,
+    vessels: boats,
     space: {
-      [BAINBRIDGE]: bainbridge.status === 'fulfilled' ? trimSpace(bainbridge.value, SEATTLE) : null,
-      [SEATTLE]: seattle.status === 'fulfilled' ? trimSpace(seattle.value, BAINBRIDGE) : null
+      [BAINBRIDGE]: bainbridge.status === 'fulfilled'
+        ? withRemembered(spaceMemory, BAINBRIDGE, trimSpace(bainbridge.value, SEATTLE), now) : null,
+      [SEATTLE]: seattle.status === 'fulfilled'
+        ? withRemembered(spaceMemory, SEATTLE, trimSpace(seattle.value, BAINBRIDGE), now) : null
     },
     alerts: alerts.status === 'fulfilled' ? trimAlerts(alerts.value) : null,
     problems

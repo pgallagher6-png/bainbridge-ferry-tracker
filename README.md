@@ -24,6 +24,11 @@ Added that evening, after a boat sat at the dock half an hour late:
 - **Both boats, always** - each is named on the map with its heading, and each has its own status line
 - **Held at the dock** - a boat ten or more minutes late at the near dock says so, and the next boat is shown under the map
 
+Later that evening, after comparing against another tracker and the WSDOT app:
+
+- **Car count stays** - WSF drops a sailing's count once its printed time passes, even while the boat is still loading. The last count is kept and shown with the time it is from ("76 car spaces left at 5:34 PM")
+- **A leaving time for a late boat at the dock** - from when the boat tied up plus a normal stop, in place of the printed time. Both of these rely on the page or the server having seen the boat come in; opened cold, the page says "Still at the dock" and how far behind it is
+
 Live boat and space data come through `api/live.js` on Vercel. The printed schedule still comes
 through the Cloudflare Worker. If the live data is down the page shows the schedule alone.
 
