@@ -707,9 +707,14 @@ function render() {
     spaceEl.textContent = space ? space.text : '--';
     spaceEl.className = 'status-value ' + (space ? space.cls : '');
     setText('spaceSub', space ? space.sub : (live ? 'No count posted yet' : 'Count unavailable'));
+    // This sailing is full: point at the first later one that still has room.
+    const hasRoom = st => { const sp = spaceFor(st.sailing, dirName); return !!sp && !sp.cancelled && sp.driveUp > 0; };
+    const leadFull = !!leadSpace && !leadSpace.cancelled && leadSpace.driveUp != null && leadSpace.driveUp <= 0;
+    const roomy = leadFull ? byReal.find(st => st !== lead && effectiveDepart(st) >= effectiveDepart(lead) && hasRoom(st)) : null;
     const pill = document.getElementById('spacePill');
     if (space) {
-        pill.textContent = (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces left${space.asOf}`;
+        pill.textContent = roomy ? `Full · next with space ${fmtTime(roomy.sailing.depart)}`
+            : (space.text === 'Cancelled' || space.text === 'Full') ? space.text : `${space.text} car spaces left${space.asOf}`;
         pill.className = 'vessel-name space-pill ' + space.cls;
         pill.style.display = 'inline-block';
     } else {
@@ -721,6 +726,12 @@ function render() {
     const passed = pool.find(st => st !== lead && st.sailing.depart < lead.sailing.depart);
     if (pending[0] !== lead && firstSpace && firstSpace.cancelled && pending[0].sailing.depart < lead.sailing.depart) {
         altRow.textContent = `The ${fmtTime(pending[0].sailing.depart)} sailing is cancelled.`;
+        altRow.classList.add('active');
+    } else if (roomy) {
+        // Say when the boat with room will really go, and how much room it has.
+        let text = `Next with space: ${fmtTime(roomy.sailing.depart)}`;
+        if (roomy.live && roomy.lateMin >= 2) text += `, ${roomy.floor ? 'no sooner than' : 'leaving about'} ${fmtTime(roomy.expected)}`;
+        altRow.textContent = `${text} · ${spaceFor(roomy.sailing, dirName).driveUp} car spaces`;
         altRow.classList.add('active');
     } else if (lead === nextAny && passed) {
         // An earlier sailing whose boat is so far behind that this one should go first.
