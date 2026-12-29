@@ -597,6 +597,8 @@ function renderAlerts() {
     if (box.dataset.shown === signature) return; // unchanged: leave any opened alert open
     box.dataset.shown = signature;
     box.innerHTML = '';
+    const shownCount = alerts ? Math.min(alerts.length, 5) : 0;
+    setText('wsfAlertsLabel', shownCount ? `WSF alerts (${shownCount})` : 'WSF alerts');
     if (!alerts || alerts.length === 0) {
         const none = document.createElement('div');
         none.className = 'alert-none';
@@ -624,6 +626,19 @@ function renderAlerts() {
         box.appendChild(item);
     }
 }
+
+// The whole alerts list folds under its heading. It starts folded, and the
+// rider's last choice is remembered on this phone.
+const ALERTS_OPEN_STORE = 'wsfAlertsOpen';
+function setUpAlertsFold() {
+    const section = document.getElementById('wsfAlertsSection');
+    if (!section) return;
+    try { section.open = localStorage.getItem(ALERTS_OPEN_STORE) === '1'; } catch (e) { /* storage off: stay folded */ }
+    section.addEventListener('toggle', () => {
+        try { localStorage.setItem(ALERTS_OPEN_STORE, section.open ? '1' : '0'); } catch (e) { /* not saved */ }
+    });
+}
+setUpAlertsFold();
 
 // ---------- drawing ----------
 
