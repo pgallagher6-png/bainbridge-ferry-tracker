@@ -36,6 +36,7 @@ function withRemembered(memory, terminal, rows, now) {
     if (now - entry.row.depart > 180 * MIN) { delete memory[key]; continue; }
     if (!key.startsWith(`${terminal}:`) || have.has(entry.row.depart)) continue;
     if (entry.row.depart > now + MIN) continue; // not yet due: WSF left it out for some other reason
+    if (entry.seenAt < entry.row.depart - 10 * MIN) continue; // last seen long before it sailed: too old to show
     out.push({ ...entry.row, asOf: entry.seenAt });
   }
   return out.sort((a, b) => (a.depart || 0) - (b.depart || 0));
@@ -48,10 +49,17 @@ function noteArrival(memory, v, now) {
     memory[v.id] = { atDock: false, to: v.to, eta: v.eta, seenAt: now };
     return;
   }
-  if (before && before.atDock && before.at === v.from) {
+  // The same stop only if nothing says the boat has been away and come back since we last looked:
+  // WSF still names the same departure for it, or, when it names none, it was seen here too
+  // recently to have crossed over and returned.
+  const sched = v.scheduledDeparture != null ? v.scheduledDeparture : null;
+  const sameStop = before && before.atDock && before.at === v.from &&
+    (sched != null && before.sched != null ? sched === before.sched : now - before.seenAt <= 60 * MIN);
+  if (sameStop) {
     if (v.arrivedAt == null) v.arrivedAt = before.arrivedAt;
     else before.arrivedAt = v.arrivedAt;
     before.seenAt = now;
+    if (sched != null) before.sched = sched;
     return;
   }
   let arrivedAt = v.arrivedAt != null ? v.arrivedAt : null;
@@ -62,7 +70,7 @@ function noteArrival(memory, v, now) {
       arrivedAt = before.eta;                                       // nobody was watching: WSF's own estimate
     }
   }
-  memory[v.id] = { atDock: true, at: v.from, arrivedAt, seenAt: now };
+  memory[v.id] = { atDock: true, at: v.from, arrivedAt, sched, seenAt: now };
   v.arrivedAt = arrivedAt;
 }
 
