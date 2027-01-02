@@ -187,6 +187,46 @@ function applyMemory(fresh) {
     }
 }
 
+// ---------- a second opinion on WSF's arrival time ----------
+//
+// WSF's own estimate of when a boat lands is usually good, but now and then it is wildly off
+// (January 1, 2027: the Tacoma, on time and making 17 knots, was given an arrival 87 minutes
+// after it left). An estimate that far from a normal crossing is checked against where the boat
+// is and how fast it is going, and WSF's figure is kept only if the two agree.
+
+const DOCKS = { 3: { lat: 47.6223, lon: -122.5096 }, 7: { lat: 47.6026, lon: -122.3393 } };
+const ETA_TRUST_MIN = 12;   // how far an estimate may sit from a normal crossing before it is checked
+const CRUISE_KNOTS = 17;
+
+// Sea miles still to go, a little more than the straight line because the route bends.
+function milesToGo(v) {
+    const dock = DOCKS[v.to];
+    if (!dock || typeof v.lat !== 'number' || typeof v.lon !== 'number' || !v.lat || !v.lon) return null;
+    const north = (dock.lat - v.lat) * 60;
+    const east = (dock.lon - v.lon) * 60 * Math.cos(v.lat * Math.PI / 180);
+    return Math.hypot(north, east) * 1.1;
+}
+
+// When the boat should land, going by its position and speed alone.
+function positionEta(v, now) {
+    const miles = milesToGo(v);
+    if (miles == null) return null;
+    // Pulling away from a dock a boat is slow for a few minutes; judge it at cruising speed.
+    const knots = typeof v.speed === 'number' && v.speed >= 10 ? v.speed : CRUISE_KNOTS;
+    return (v.timeStamp || now) + (miles / knots) * 60 * MIN;
+}
+
+// The arrival time the page should use for a boat under way.
+function believableEta(v, now) {
+    if (v.atDock || !v.leftDock) return v.eta || null;
+    const usual = v.leftDock + CROSSING_MIN * MIN;
+    if (v.eta && Math.abs(v.eta - usual) <= ETA_TRUST_MIN * MIN) return v.eta;
+    const own = positionEta(v, now);
+    if (own == null) return v.eta ? Math.max(usual, now) : null; // no position: a normal crossing, not yet landed
+    if (v.eta && Math.abs(v.eta - own) <= ETA_TRUST_MIN * MIN) return v.eta; // the boat really is that slow
+    return own;
+}
+
 // ---------- loading ----------
 
 async function init() {
@@ -248,6 +288,10 @@ async function loadFerryData() {
             for (const key of Object.keys(live.space || {})) {
                 if (!Array.isArray(fresh.space[key]) && Array.isArray(live.space[key])) fresh.space[key] = live.space[key];
             }
+        }
+        // Before anything reads it: swap out an arrival time from WSF that the boat's own position contradicts.
+        for (const v of (Array.isArray(fresh.vessels) ? fresh.vessels : [])) {
+            if (v.wsfEta === undefined) { v.wsfEta = v.eta; v.eta = believableEta(v, fresh.fetchedAt); }
         }
         applyMemory(fresh);
         live = fresh;
